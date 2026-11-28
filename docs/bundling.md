@@ -87,9 +87,10 @@ Absolute paths and paths that escape the bundle root raise `LoadError`.
 - The default capability policy allows `require` and `load` only. Host
   `File`, network, and process access are denied.
 - Bundled data is readable through `File.read` / `File.exist?` /
-  `File.size` without a capability, because it is trusted application
-  content. Bundled data wins over a host file with the same path.
-  `File.open` remains host-only; virtual files are not supported yet.
+  `File.size`, and through `File.open` in read-only modes, without a
+  capability, because it is trusted application content. Bundled data wins
+  over a host file with the same path. Write and update modes still use the
+  host filesystem and require the corresponding capability.
 - The default binary has no compiler, so `eval` and source `load` fail.
   `--with-compiler` links go-mrbc and permits `eval`.
 - Unhandled exceptions are printed with a backtrace and exit with status 1.
@@ -234,9 +235,9 @@ runs `make bundle-bench` and uploads both benchmark files as artifacts.
 
 - The default binary has no `eval` compiler. Use `--with-compiler` or supply
   `bundle.Options.Compiler` in a custom wrapper.
-- Bundled data supports `File.read`, `File.exist?`, and `File.size` only.
-  `File.open`, directory listing, and writes still use the host filesystem
-  and its capabilities.
+- Bundled data supports `File.read`, `File.exist?`, `File.size`, and
+  read-only `File.open`. Directory listing and write/update modes still use
+  the host filesystem and its capabilities.
 - The self-extracting stub approach (appending the archive to an existing
   binary) is not used. `go build` is the supported path because appending
   bytes breaks macOS code signatures.

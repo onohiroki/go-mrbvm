@@ -1,7 +1,9 @@
 package mrbvm
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +13,10 @@ import (
 
 type fileData struct {
 	file   *os.File
+	reader *bytes.Reader
 	path   string
 	closed bool
+	asset  bool
 }
 
 func (s *State) installFileLibrary() {
@@ -120,6 +124,12 @@ func (s *State) installFileLibrary() {
 		if !validFileMode(mode) {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "invalid access mode "+mode)}
 		}
+		readOnly := mode[0] == 'r' && !strings.ContainsRune(mode, '+')
+		if readOnly {
+			if content, found := s.readAsset(path); found {
+				return s.withFileBlock(ctx, s.newAssetFileValue(path, content), block)
+			}
+		}
 		capability := sandbox.FileRead
 		if strings.ContainsAny(mode, "wa+") {
 			capability = sandbox.FileWrite
@@ -140,53 +150,44 @@ func (s *State) installFileLibrary() {
 		if err != nil {
 			return Nil, s.ioError(err)
 		}
-		value := s.newFileValue(file, path)
-		if block.IsNil() {
-			return value, nil
-		}
-		result, err := s.callBlockWithSelf(ctx, block, value, []Value{value}, Nil)
-		data, _ := fileOf(value)
-		if err != nil {
-			s.untrackFile(file)
-			if data == nil || !data.closed {
-				_ = file.Close()
-				if data != nil {
-					data.closed = true
-				}
-			}
-			return Nil, err
-		}
-		if data != nil && data.closed {
-			return result, nil
-		}
-		s.untrackFile(file)
-		closeErr := file.Close()
-		if data != nil {
-			data.closed = true
-		}
-		if closeErr != nil {
-			return Nil, s.ioError(closeErr)
-		}
-		return result, nil
+		return s.withFileBlock(ctx, s.newFileValue(file, path), block)
 	}}
 
 	fileClass.define("read", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if err := s.requireCapability(sandbox.FileRead); err != nil {
-			return Nil, err
-		}
 		data, ok := fileOf(self)
 		if !ok || data.closed {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.IOErrorClass, "closed stream")}
 		}
+		if !data.asset {
+			if err := s.requireCapability(sandbox.FileRead); err != nil {
+				return Nil, err
+			}
+		}
 		if len(args) == 0 {
-			content, err := os.ReadFile(data.path)
+			var content []byte
+			var err error
+			if data.asset {
+				content, err = io.ReadAll(data.reader)
+			} else {
+				content, err = io.ReadAll(data.file)
+			}
 			if err != nil {
 				return Nil, s.ioError(err)
 			}
 			return StringValue(string(content)), nil
 		}
-		buffer := make([]byte, args[0].Int())
-		n, err := data.file.Read(buffer)
+		length := args[0].Int()
+		if length < 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative length")}
+		}
+		buffer := make([]byte, length)
+		var n int
+		var err error
+		if data.asset {
+			n, err = data.reader.Read(buffer)
+		} else {
+			n, err = data.file.Read(buffer)
+		}
 		if err != nil && n == 0 {
 			return Nil, nil
 		}
@@ -199,6 +200,9 @@ func (s *State) installFileLibrary() {
 		data, ok := fileOf(self)
 		if !ok || data.closed {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.IOErrorClass, "closed stream")}
+		}
+		if data.asset {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.IOErrorClass, "not opened for writing")}
 		}
 		total := 0
 		for _, arg := range args {
@@ -218,6 +222,9 @@ func (s *State) installFileLibrary() {
 		if !ok || data.closed {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.IOErrorClass, "closed stream")}
 		}
+		if data.asset {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.IOErrorClass, "not opened for writing")}
+		}
 		for _, arg := range args {
 			if _, err := data.file.WriteString(arg.ToS() + "\n"); err != nil {
 				return Nil, s.ioError(err)
@@ -230,11 +237,9 @@ func (s *State) installFileLibrary() {
 		if !ok || data.closed {
 			return Nil, nil
 		}
-		if err := data.file.Close(); err != nil {
+		if err := s.closeFileData(data); err != nil {
 			return Nil, s.ioError(err)
 		}
-		data.closed = true
-		s.untrackFile(data.file)
 		return Nil, nil
 	})
 	fileClass.define("closed?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -252,6 +257,46 @@ func (s *State) installFileLibrary() {
 func (s *State) newFileValue(file *os.File, path string) Value {
 	s.trackFile(file)
 	return ObjectValue(&Object{class: s.FileClass, data: &fileData{file: file, path: path}})
+}
+
+func (s *State) newAssetFileValue(path string, content []byte) Value {
+	return ObjectValue(&Object{class: s.FileClass, data: &fileData{
+		reader: bytes.NewReader(content),
+		path:   path,
+		asset:  true,
+	}})
+}
+
+func (s *State) closeFileData(data *fileData) error {
+	if data == nil || data.closed {
+		return nil
+	}
+	if data.file == nil {
+		data.closed = true
+		return nil
+	}
+	s.untrackFile(data.file)
+	err := data.file.Close()
+	data.closed = true
+	return err
+}
+
+func (s *State) withFileBlock(ctx context.Context, value Value, block Value) (Value, error) {
+	if block.IsNil() {
+		return value, nil
+	}
+	result, err := s.callBlockWithSelf(ctx, block, value, []Value{value}, Nil)
+	data, _ := fileOf(value)
+	if data != nil && !data.closed {
+		closeErr := s.closeFileData(data)
+		if err == nil && closeErr != nil {
+			return Nil, s.ioError(closeErr)
+		}
+	}
+	if err != nil {
+		return Nil, err
+	}
+	return result, nil
 }
 
 func fileOf(value Value) (*fileData, bool) {

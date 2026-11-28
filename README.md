@@ -117,7 +117,8 @@ coding assistance.
   into a `.mrbb` bundle and builds a single executable that embeds it
 - an injectable read-only filesystem (`Options.SourceFS`, `Options.AssetFS`,
   `Options.LoadPaths`) used by `load` / `require` / `require_relative` and by
-  bundled `File.read` access, plus `.mrb` support in `require`
+  bundled `File.read` / read-only `File.open` access, plus `.mrb` support in
+  `require`
 - VM-7 benchmark tooling, register pooling, and a GC shim
 - `cmd/vmcompat` for differential runs against the reference mruby
 - `cmd/mrbtest` plus `testdata/official.txt` for official mruby tests
@@ -254,7 +255,7 @@ built binary does not link the compiler (Prism/wazero) and starts without
 parsing source. Inside the bundle, `require` / `require_relative` resolve
 against the archive through `Options.SourceFS`; the host filesystem is not
 consulted. `--include` members are exposed to `File.read` / `exist?` / `size`
-through `Options.AssetFS`. The default capability policy allows only
+and read-only `File.open` through `Options.AssetFS`. The default capability policy allows only
 `require` and `load`, so bundled programs cannot read host files, while
 bundled data needs no capability. `gomruby app.mrbb` runs the same archive and
 detects it by extension or ZIP magic.

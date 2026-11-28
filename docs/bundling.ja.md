@@ -93,10 +93,11 @@ Ruby 側で `$LOAD_PATH << "lib"` のように変更すると、次の `require`
 - `$0` は entry のアーカイブパス（例: `main.mrb`）。
 - 既定の capability は `require` と `load` のみ。ホストの `File`、
   ネットワーク、プロセスは拒否される。
-- 同梱データの `File.read` / `File.exist?` / `File.size` は
-  capability なしで読める（アプリの一部として信頼する）。同じパスが
-  ホストにもある場合は同梱データが優先される。`File.open` はホスト専用で、
-  同梱データには未対応。
+- 同梱データの `File.read` / `File.exist?` / `File.size` と、
+  読み取り専用モードの `File.open` は capability なしで読める
+  （アプリの一部として信頼する）。同じパスがホストにもある場合は
+  同梱データが優先される。書き込み・更新モードはホスト FS を使い、
+  対応する capability が必要。
 - 生成バイナリは既定でコンパイラを含まないため、`eval` やソースの
   `load` は失敗する。`gomrbpack build --with-compiler` を使うと
   go-mrbc をリンクし、`eval` と `sandbox.Eval` を許可したバイナリを作れる。
@@ -244,7 +245,8 @@ CI では `make bundle-smoke` がサンプルを pack / build / 実行し、3 �
 - 既定の生成バイナリには `eval` 用のコンパイラが入らない。
   `--with-compiler` を使うか、自前の Go ラッパーで
   `bundle.Options.Compiler` を設定する。
-- 同梱データは `File.read` / `exist?` / `size` のみ対応。`File.open`、
-  ディレクトリ一覧、書き込みはホスト FS のまま（capability が必要）。
+- 同梱データは `File.read` / `exist?` / `size` と読み取り専用の
+  `File.open` に対応。ディレクトリ一覧と書き込み・更新モードは
+  ホスト FS のまま（capability が必要）。
 - 自己展開スタブ（既存バイナリへアーカイブを追記する方式）は
   採用していない。macOS の署名が壊れるため、`go build` 方式を正とする。

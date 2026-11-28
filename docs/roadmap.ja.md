@@ -5,7 +5,7 @@
 [implementation-plan.ja.md](implementation-plan.ja.md)、設計は
 [architecture.md](architecture.md) を参照。
 
-最終更新: 2026-11-28
+最終更新: 2026-11-29
 
 ## 1. 現状
 
@@ -465,9 +465,9 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   - `make bundle-smoke` / `make bundle-bench`、CI と夜間 artifact
   - `docs/bundling.md` / `docs/bundling.ja.md`、v0.1.3 リリースノート
 - 残り
-  - `File.open` の同梱データ対応
   - `ObjectSpace` / finalizer（VM-7 側）
   - バンドルサイズの削減（現状は strip なし 8.9 MiB）
+  - `File.open` の書き込み・更新モードはホスト FS のまま
 
 ## 5. 品質ゲート
 
