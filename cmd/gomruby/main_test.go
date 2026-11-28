@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onohiroki/go-mrbc/bytecode"
 	"github.com/onohiroki/go-mrbc/mrbc"
+	"github.com/onohiroki/go-mrbvm/bundle"
 	"github.com/onohiroki/go-mrbvm/mrbvm"
 )
 
@@ -40,6 +42,55 @@ func compileTestBytecode(t *testing.T, source string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func compileBundleMember(t *testing.T, filePath, source string) []byte {
+	t.Helper()
+	irep, err := mrbc.Compile(context.Background(), []byte(source), mrbc.Options{FilePath: filePath, DebugInfo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := mrbc.DumpWithOptions(irep, bytecode.DumpOptions{DebugInfo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestRunBundle(t *testing.T) {
+	var archive bytes.Buffer
+	err := bundle.Write(&archive, "main.mrb", nil, []bundle.Entry{
+		{Path: "main.mrb", Data: compileBundleMember(t, "main.rb", `
+require_relative "lib/helper"
+p [helper_value, ARGV, $0]
+`)},
+		{Path: "lib/helper.mrb", Data: compileBundleMember(t, "lib/helper.rb", "def helper_value; \"bundle\"; end\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeTestFile(t, "app.mrbb", string(archive.Bytes()))
+	code, stdout, stderr := runGomruby(t, "", path, "a", "b")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
+	if want := "[\"bundle\", [\"a\", \"b\"], \"main.mrb\"]\n"; stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+
+	renamed := writeTestFile(t, "app.bin", string(archive.Bytes()))
+	code, stdout, stderr = runGomruby(t, "", renamed, "c")
+	if code != 0 {
+		t.Fatalf("renamed bundle exit = %d, stderr = %q", code, stderr)
+	}
+	if want := "[\"bundle\", [\"c\"], \"main.mrb\"]\n"; stdout != want {
+		t.Fatalf("renamed stdout = %q, want %q", stdout, want)
+	}
+
+	code, _, stderr = runGomruby(t, "", "-r", path, path)
+	if code == 0 || !strings.Contains(stderr, "cannot be combined") {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
 }
 
 func TestRunSourceFile(t *testing.T) {
@@ -168,6 +219,30 @@ func TestCheckSyntax(t *testing.T) {
 	}
 	if stdout != "Syntax OK\n" {
 		t.Fatalf("bytecode stdout = %q, want Syntax OK", stdout)
+	}
+}
+
+func TestIncludePath(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "helper.rb"), []byte("def helper_value; \"from-lib\"; end\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "script.rb")
+	if err := os.WriteFile(script, []byte("require \"helper\"\np [helper_value, $LOAD_PATH.first]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runGomruby(t, "", "-I", lib, script)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
+	want := "[\"from-lib\", " + strconv.Quote(lib) + "]\n"
+	if stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
 	}
 }
 

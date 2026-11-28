@@ -12,6 +12,7 @@ import (
 
 	"github.com/onohiroki/go-mrbc/bytecode"
 	"github.com/onohiroki/go-mrbc/mrbc"
+	"github.com/onohiroki/go-mrbvm/bundle"
 	"github.com/onohiroki/go-mrbvm/internal/cli"
 	"github.com/onohiroki/go-mrbvm/mrbvm"
 	"github.com/onohiroki/go-mrbvm/sandbox"
@@ -23,6 +24,7 @@ var optionSpecs = []cli.Option{
 	{Short: 'd'},
 	{Short: 'e', HasArg: true},
 	{Short: 'h'},
+	{Short: 'I', HasArg: true},
 	{Long: "help"},
 	{Short: 'r', HasArg: true},
 	{Short: 'v'},
@@ -32,14 +34,15 @@ var optionSpecs = []cli.Option{
 }
 
 type config struct {
-	bytecode    bool
-	checkSyntax bool
-	debug       bool
-	code        []string
-	hasCode     bool
-	libs        []string
-	verbose     bool
-	versionSeen bool
+	bytecode     bool
+	checkSyntax  bool
+	debug        bool
+	code         []string
+	hasCode      bool
+	libs         []string
+	includePaths []string
+	verbose      bool
+	versionSeen  bool
 }
 
 func main() {
@@ -71,6 +74,8 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			cfg.code = append(cfg.code, match.Arg)
 		case match.Option.Short == 'r':
 			cfg.libs = append(cfg.libs, match.Arg)
+		case match.Option.Short == 'I':
+			cfg.includePaths = append(cfg.includePaths, match.Arg)
 		case match.Option.Short == 'v':
 			if !cfg.verbose {
 				printVersion(stdout)
@@ -98,6 +103,19 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// standard input. With a program or -e it continues in verbose mode.
 	if cfg.versionSeen && !cfg.hasCode && len(rest) == 0 {
 		return 0
+	}
+
+	ctx := context.Background()
+
+	// A .mrbb bundle is a self-contained program; run it through the bundle
+	// runtime so that its embedded filesystem and entry point are used. The
+	// ZIP magic is accepted so a renamed bundle keeps working.
+	if !cfg.hasCode && len(rest) > 0 && rest[0] != "-" && looksLikeBundle(rest[0]) {
+		if len(cfg.libs) > 0 {
+			fmt.Fprintf(stderr, "%s: -r cannot be combined with a %s bundle\n", prog, bundle.Extension)
+			return 1
+		}
+		return runBundleProgram(ctx, prog, rest, cfg, stdin, stdout, stderr)
 	}
 
 	programName := "-"
@@ -135,13 +153,13 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer programFile.Close()
 	}
 
-	ctx := context.Background()
 	state := mrbvm.New(mrbvm.Options{
-		Stdin:    stdin,
-		Stdout:   stdout,
-		Stderr:   stderr,
-		Compiler: compileEvalSource,
-		Policy:   sandbox.AllowAll(),
+		Stdin:     stdin,
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Compiler:  compileEvalSource,
+		Policy:    sandbox.AllowAll(),
+		LoadPaths: cfg.includePaths,
 	})
 	defer state.Close()
 	state.SetGlobal("$DEBUG", mrbvm.BoolValue(cfg.debug))
@@ -189,6 +207,57 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Syntax OK")
 	}
 	return 0
+}
+
+// looksLikeBundle reports whether path is a .mrbb archive. The extension is
+// checked first; otherwise the first four bytes are compared with the ZIP
+// local file header.
+func looksLikeBundle(path string) bool {
+	if strings.EqualFold(filepath.Ext(path), bundle.Extension) {
+		return true
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var magic [4]byte
+	if _, err := io.ReadFull(file, magic[:]); err != nil {
+		return false
+	}
+	return bundle.IsArchive(magic[:])
+}
+
+// runBundleProgram executes a .mrbb archive, setting ARGV from the arguments
+// after the bundle path.
+func runBundleProgram(ctx context.Context, prog string, argv []string, cfg config, stdin io.Reader, stdout, stderr io.Writer) int {
+	path := argv[0]
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: Cannot open program file: %s\n", prog, path)
+		return 1
+	}
+	app, err := bundle.Open(data)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return 1
+	}
+	if cfg.checkSyntax {
+		fmt.Fprintln(stdout, "Syntax OK")
+		return 0
+	}
+	if cfg.verbose {
+		manifest := app.Manifest()
+		fmt.Fprintf(stdout, "bundle entry: %s\n", manifest.Entry)
+		for _, file := range manifest.Files {
+			fmt.Fprintf(stdout, "  %-6s %8d %s\n", file.Kind, file.Size, file.Path)
+		}
+	}
+	return app.Run(ctx, argv, stdin, stdout, stderr, bundle.Options{
+		Compiler: compileEvalSource,
+		Policy:   sandbox.AllowAll(),
+		Debug:    cfg.debug,
+	})
 }
 
 // runChunk compiles or decodes one program chunk, optionally disassembles it,
@@ -262,6 +331,7 @@ func printUsage(w io.Writer, prog string) {
 	fmt.Fprintln(w, "  -d           set debugging flags (set $DEBUG to true)")
 	fmt.Fprintln(w, "  -e 'command' one line of script")
 	fmt.Fprintln(w, "  -h           print this help")
+	fmt.Fprintln(w, "  -I directory add the directory to $LOAD_PATH")
 	fmt.Fprintln(w, "  -r library   load the library before executing your script")
 	fmt.Fprintln(w, "  -v           print version number, then run in verbose mode")
 	fmt.Fprintln(w, "  --verbose    run in verbose mode")

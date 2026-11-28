@@ -113,6 +113,11 @@ coding assistance.
 - `gomruby` / `gomirb` switch parsing compatible with mruby / mirb,
   including stdin programs, `-r`, `ARGV`, and `$DEBUG`; `gomruby` also
   supports `-e` and initializes `$0`
+- `gomrbpack`, which compiles multiple `.rb` / `.mrb` inputs and data files
+  into a `.mrbb` bundle and builds a single executable that embeds it
+- an injectable read-only filesystem (`Options.SourceFS`, `Options.AssetFS`,
+  `Options.LoadPaths`) used by `load` / `require` / `require_relative` and by
+  bundled `File.read` access, plus `.mrb` support in `require`
 - VM-7 benchmark tooling, register pooling, and a GC shim
 - `cmd/vmcompat` for differential runs against the reference mruby
 - `cmd/mrbtest` plus `testdata/official.txt` for official mruby tests
@@ -133,6 +138,7 @@ Design and plan:
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.1.3.md](docs/release-notes/v0.1.3.md) — v0.1.3 bundling notes
 - [docs/release-notes/v0.1.2.md](docs/release-notes/v0.1.2.md) — v0.1.2 hardening notes
 - [docs/architecture.md](docs/architecture.md) — architecture and design
 - [docs/implementation-plan.ja.md](docs/implementation-plan.ja.md) — implementation plan (Japanese)
@@ -141,6 +147,8 @@ Design and plan:
 - [docs/benchmarks.ja.md](docs/benchmarks.ja.md) — microbenchmarks and C mruby comparison (Japanese)
 - [benchmark/README.md](benchmark/README.md) — VM benchmark baseline and comparison workflow
 - [docs/bytecode-format.md](docs/bytecode-format.md) — RITE 04.00 format
+- [docs/bundling.md](docs/bundling.md) — `.mrbb` bundles and single-binary builds
+- [docs/bundling.ja.md](docs/bundling.ja.md) — バンドルと単一バイナリ（日本語）
 - [CONTRIBUTING.md](CONTRIBUTING.md) — patch checklist and repository routing
 
 ## Relationship to go-mrbc
@@ -184,8 +192,10 @@ pins a tagged compiler version. The order is described in
 go-mrbvm/
 ├── mrbvm/                 public embedding API, interpreter, object model,
 │                          core library, Regexp, Fiber, eval, Set/Struct/Data
+├── bundle/                .mrbb archive format and embedded-program runtime
 ├── sandbox/               resource limits and capability policy
-├── cmd/                   gomruby, gomirb, vmcompat, mrbtest, vmbench
+├── cmd/                   gomruby, gomirb, gomrbpack, vmcompat, mrbtest,
+│                          vmbench
 ├── docs/                  architecture, ecosystem, roadmap, release process
 ├── examples/              sample macro scripts
 ├── testdata/              official mruby test manifests
@@ -197,11 +207,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.1.2 release is available from the Go module proxy:
+The v0.1.3 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.1.2
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.1.2
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.1.3
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.1.3
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.1.3
 ```
 
 Or build all commands from a checkout:
@@ -226,6 +237,38 @@ initialized.
 libraries, and may be repeated. A program file and trailing arguments are
 supported, with the arguments exposed as `ARGV`.
 
+### Bundling an application
+
+`gomrbpack` compiles multiple sources into a `.mrbb` archive and can build a
+single executable from it:
+
+```sh
+gomrbpack pack  --entry main.rb -I lib --include data -o app.mrbb main.rb lib/
+gomrbpack run   app.mrbb arg1 arg2
+gomrbpack build --entry main.rb -I lib --include data -o app main.rb lib/
+./app arg1 arg2
+```
+
+The `.rb` inputs are compiled to RITE bytecode at pack time, so the default
+built binary does not link the compiler (Prism/wazero) and starts without
+parsing source. Inside the bundle, `require` / `require_relative` resolve
+against the archive through `Options.SourceFS`; the host filesystem is not
+consulted. `--include` members are exposed to `File.read` / `exist?` / `size`
+through `Options.AssetFS`. The default capability policy allows only
+`require` and `load`, so bundled programs cannot read host files, while
+bundled data needs no capability. `gomruby app.mrbb` runs the same archive and
+detects it by extension or ZIP magic.
+
+`-I` seeds `$LOAD_PATH`, and Ruby code may append to it. `gomrbpack build
+--with-compiler` links go-mrbc so `eval` works (the default is compiler-free).
+
+`build` generates a small `main.go` that `//go:embed`s the archive and calls
+`bundle.Run`, then runs `go mod tidy` and `go build`. Use `--replace` to point
+at a local checkout during development, and `--goos` / `--goarch` for
+cross-compilation. `bundle.Options.Setup` registers host functions before the
+entry point runs. See [docs/bundling.md](docs/bundling.md) for the archive
+format, path resolution, and embedding without `gomrbpack build`.
+
 ## Development
 
 Requirements:
@@ -245,6 +288,10 @@ go run ./cmd/vmcompat -strict -stderr -random 100 -seed 1
 # Run the official mruby test manifests that currently pass.
 go run ./cmd/mrbtest -manifest testdata/official.txt
 go run ./cmd/mrbtest -manifest testdata/official-gems.txt
+
+# Bundle smoke test and bundle size/startup benchmark.
+make bundle-smoke
+make bundle-bench
 ```
 
 The VM uses UTF-8 character indexing for `String` (`bytesize` and the byte APIs
