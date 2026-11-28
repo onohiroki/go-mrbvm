@@ -374,6 +374,12 @@ func (s *State) randomBytes(rng *randState, args []Value) (Value, error) {
 	if size < 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative string size")}
 	}
+	if size > int64(^uint(0)>>1) {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "string size too large")}
+	}
+	if err := s.checkStringSize(int(size)); err != nil {
+		return Nil, err
+	}
 	bytes := make([]byte, size)
 	for i := 0; i+4 <= len(bytes); i += 4 {
 		value := rng.nextUint32()

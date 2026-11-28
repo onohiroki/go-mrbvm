@@ -3,6 +3,7 @@ package mrbvm_test
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/onohiroki/go-mrbvm/mrbvm"
@@ -43,6 +44,13 @@ p [a == b, a == c]
 `
 	if got, want := runRandomSource(t, source, false), "[true, false]\n"; got != want {
 		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestRandomBytesHonorsStringLimit(t *testing.T) {
+	_, err := runWithOptions(t, `Random.bytes(10)`, mrbvm.Options{MaxStringSize: 5})
+	if err == nil || !strings.Contains(err.Error(), "string size limit") {
+		t.Fatalf("err = %v, want string size limit", err)
 	}
 }
 
