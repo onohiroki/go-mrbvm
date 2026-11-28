@@ -457,6 +457,7 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   - `load` / `require` / `require_relative` の FS 注入と `.mrb` require
   - `$LOAD_PATH` の初期化と `require` からの参照、`gomruby -I`
   - `File.read` / `exist?` / `size` の同梱データ優先（capability 不要）
+  - 読み取り専用 `File.open` の同梱データ対応と `--no-strip` 既定 strip
   - `bundle` パッケージ（`.mrbb` ZIP、manifest、SHA-256、上限、fuzz）
   - `gomrbpack pack` / `build` / `run` / `list` / `info` / `extract`
   - `--include` によるデータ同梱、`--with-compiler` による eval 対応
