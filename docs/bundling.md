@@ -194,9 +194,11 @@ A `.mrbb` file is a ZIP whose first member is `manifest.json`.
   becomes `v0.0.0` in that case).
 - `--workdir` keeps the generated files; otherwise a temporary directory is
   removed unless `--keep-work` is set.
-- `--goos`, `--goarch`, `--tags`, `--ldflags`, `--strip`, and
-  `--no-trimpath` are forwarded to `go build`. When the target is Windows and
-  `-o` has no extension, `.exe` is appended automatically.
+- `--goos`, `--goarch`, `--tags`, and `--ldflags` are forwarded to
+  `go build`. Builds are stripped by default; pass `--no-strip` to keep the
+  symbol table and DWARF data, or `--no-trimpath` to keep full file paths.
+  When the target is Windows and `-o` has no extension, `.exe` is appended
+  automatically.
 - `--with-compiler` links go-mrbc and permits `eval`. `go mod tidy` resolves
   the dependency. The binary is larger.
 - The `go` command and module downloads (or a populated module cache) are
@@ -214,7 +216,9 @@ sample app in `benchmark/bundle/`, writing `benchmark/bundle-latest.txt`.
 
 The first baseline is
 [`benchmark/bundle-baseline-2026-11-28.txt`](../benchmark/bundle-baseline-2026-11-28.txt).
-On an Apple M4 / macOS arm64 / go1.27.4, with 20 runs, the medians were:
+It predates default stripping, so its 8.9 MiB size corresponds to
+`--no-strip`. On an Apple M4 / macOS arm64 / go1.27.4, with 20 runs, the
+medians were:
 
 | Invocation | Median | Min |
 | --- | ---: | ---: |
@@ -222,10 +226,10 @@ On an Apple M4 / macOS arm64 / go1.27.4, with 20 runs, the medians were:
 | `gomruby app.mrbb` | 6.53 ms | 4.97 ms |
 | `built app` | 6.35 ms | 3.56 ms |
 
-Sizes: `gomruby` 14.5 MiB, the generated binary 8.9 MiB, and `app.mrbb`
-1.1 KiB. Runtime startup is nearly identical; most of the difference is the
-startup compile. Results are machine-dependent; re-run per release on the
-same host.
+Sizes: `gomruby` 14.5 MiB, the generated binary 6.1 MiB with the default
+strip (8.9 MiB with `--no-strip`), and `app.mrbb` 1.1 KiB. Runtime startup is
+nearly identical; most of the difference is the startup compile. Results are
+machine-dependent; re-run per release on the same host.
 
 CI runs `make bundle-smoke`, which packs, builds, and runs the sample and
 checks that all three forms print the same output. The nightly Bench workflow

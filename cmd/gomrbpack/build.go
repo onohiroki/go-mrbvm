@@ -25,6 +25,7 @@ type buildConfig struct {
 	tags          string
 	ldflags       string
 	strip         bool
+	noStrip       bool
 	noTrimpath    bool
 	withCompiler  bool
 	verbose       bool
@@ -39,7 +40,8 @@ func (cfg *buildConfig) register(fs *flag.FlagSet) {
 	fs.StringVar(&cfg.goarch, "goarch", "", "target architecture (GOARCH)")
 	fs.StringVar(&cfg.tags, "tags", "", "build tags")
 	fs.StringVar(&cfg.ldflags, "ldflags", "", "linker flags")
-	fs.BoolVar(&cfg.strip, "strip", false, "omit the symbol table and DWARF data")
+	fs.BoolVar(&cfg.strip, "strip", true, "omit the symbol table and DWARF data (default)")
+	fs.BoolVar(&cfg.noStrip, "no-strip", false, "keep the symbol table and DWARF data")
 	fs.BoolVar(&cfg.noTrimpath, "no-trimpath", false, "keep full file paths in the binary")
 	fs.BoolVar(&cfg.withCompiler, "with-compiler", false, "link go-mrbc so the app can call eval")
 	fs.BoolVar(&cfg.verbose, "verbose", false, "print the generated files and go commands")
@@ -152,7 +154,7 @@ func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		buildArgs = append(buildArgs, "-trimpath")
 	}
 	ldflags := cfg.ldflags
-	if cfg.strip {
+	if cfg.strip && !cfg.noStrip {
 		if ldflags != "" {
 			ldflags += " "
 		}

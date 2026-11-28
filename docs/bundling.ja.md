@@ -202,9 +202,10 @@ state := mrbvm.New(mrbvm.Options{
   指定する。この場合バージョンは `v0.0.0` になる。
 - `--workdir` を指定すると生成物を残す。指定しない場合は一時
   ディレクトリを使い、終了時に削除する（`--keep-work` で保持）。
-- `--goos` / `--goarch` / `--tags` / `--ldflags` / `--strip` /
-  `--no-trimpath` を `go build` に渡せる。出力先が Windows で拡張子がない
-  場合は `.exe` を自動で付ける。
+- `--goos` / `--goarch` / `--tags` / `--ldflags` を `go build` に渡せる。
+  ビルドは既定で strip され、`--no-strip` でシンボルと DWARF を残せる。
+  `--no-trimpath` を指定するとフルパスを保持する。出力先が Windows で
+  拡張子がない場合は `.exe` を自動で付ける。
 - `--with-compiler` を指定すると、生成する `main.go` が `go-mrbc` を
   リンクして `eval` を有効にする。`go.mod` への追加は `go mod tidy` が
   解決する。バイナリサイズは大きくなる。
@@ -223,6 +224,7 @@ state := mrbvm.New(mrbvm.Options{
 
 初回の記録は
 [`benchmark/bundle-baseline-2026-11-28.txt`](../benchmark/bundle-baseline-2026-11-28.txt)。
+これは既定 strip より前の記録なので、8.9 MiB は `--no-strip` 相当である。
 Apple M4 / macOS arm64 / go1.27.4、20 回の中央値では次のとおり。
 
 | 実行方法 | 中央値 | 最小 |
@@ -231,9 +233,10 @@ Apple M4 / macOS arm64 / go1.27.4、20 回の中央値では次のとおり。
 | `gomruby app.mrbb` | 6.53 ms | 4.97 ms |
 | `built app` | 6.35 ms | 3.56 ms |
 
-サイズは `gomruby` 14.5 MiB、生成バイナリ 8.9 MiB、`app.mrbb` 1.1 KiB。
-ランタイム起動はほぼ同じで、差の大部分は起動時のコンパイル時間である。
-数値はマシン依存なので、リリースごとに同じ環境で取り直す。
+サイズは `gomruby` 14.5 MiB、生成バイナリは既定の strip で 6.1 MiB
+（`--no-strip` なら 8.9 MiB）、`app.mrbb` 1.1 KiB。ランタイム起動は
+ほぼ同じで、差の大部分は起動時のコンパイル時間である。数値はマシン依存
+なので、リリースごとに同じ環境で取り直す。
 
 CI では `make bundle-smoke` がサンプルを pack / build / 実行し、3 通りの
 出力が一致することを確認する。夜間の Bench ワークフローでは
