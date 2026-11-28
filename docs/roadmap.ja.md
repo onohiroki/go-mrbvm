@@ -22,7 +22,7 @@
   - `Integer` / `Float` の演算子メソッド層、`send` / alias /
     リフレクション、再定義時の opcode フォールバック
   - 公式テスト **43 ファイル**が成功（`testdata/official.txt`）
-  - mrbgem テスト **18 スイート**が成功（`testdata/official-gems.txt`）
+  - mrbgem テスト **20 スイート / 36 ファイル**が成功（`testdata/official-gems.txt`）
   - 言語意味論 L0–L4 完了（Symbol/Proc/Array/Hash/String/Enumerable/
     Enumerator/Kernel/メタプログラミング/Method/Rational/Complex/
     Regexp/Fiber/eval 基盤）
@@ -464,11 +464,22 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   - `gomruby` の ZIP マジック判定
   - `bundle.Options.Setup` によるホスト API 登録
   - `make bundle-smoke` / `make bundle-bench`、CI と夜間 artifact
-  - `docs/bundling.md` / `docs/bundling.ja.md`、v0.1.3 リリースノート
+  - `docs/bundling.md` / `docs/bundling.ja.md`、v0.1.3 / v0.1.4 リリースノート
 - 残り
   - `ObjectSpace` / finalizer（VM-7 側）
-  - バンドルサイズの削減（現状は strip なし 8.9 MiB）
+  - バンドルサイズの更なる削減（既定 strip で 6.1 MiB）
   - `File.open` の書き込み・更新モードはホスト FS のまま
+
+### 4.18 Random / seeded rand（2026-11-29）
+
+- `Random`（PCG-XSH-RR、C mruby 4.0.0 と同じ系列）
+- `Random.new` / `Random#rand` / `Random#srand` / `Random#bytes`
+- `Kernel#rand` / `Kernel#srand`、`Random.rand` / `Random.srand` /
+  `Random.bytes`
+- `Array#shuffle` / `shuffle!` / `sample`（`random:` キーワード対応）
+- `Options.Deterministic` で既定乱数シードを固定
+- 公式 `mruby-random/test/random.rb` が 17/17 で成功し、
+  `testdata/official-gems.txt` に追加
 
 ## 5. 品質ゲート
 
@@ -504,7 +515,7 @@ go run ./cmd/mrbtest -manifest testdata/official-gems.txt
 ## 7. マイルストーン目安
 
 - **VM-4a**: `t/array.rb` 完了（2026-11-22）、conformance 38
-- **VM-4b**: 公式テスト 43 ファイル、mrbgem 35 ファイル（達成）
+- **VM-4b**: 公式テスト 43 ファイル、mrbgem 36 ファイル（達成）
 - **VM-4c**: backtrace / reflection / exception 系テスト（達成、高度な cause 連鎖は継続）
 - **VM-5**: ホスト API とサンドボックス（達成）
 - **VM-6**: `gomirb` / Time / JSON / IO / Regexp / Fiber / 履歴・補完 / 言語意味論 L0–L4 完了、デバッガと残りの gem suite が残り

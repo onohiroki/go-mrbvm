@@ -8,7 +8,7 @@ They are not a claim that the full upstream suite passes.
 | Area | Included | Available | Notes |
 | --- | ---: | ---: | --- |
 | Core (`mruby/test/t`) | 43 | 50 | missing: `codegen`, `env`, `gc`, `refinement`, `syntax`, `sysfail`, `vformat` |
-| mrbgem test files | 35 | 110 | 19 gems; many host-facing gems are not implemented |
+| mrbgem test files | 36 | 110 | 20 gems; many host-facing gems are not implemented |
 
 `range.rb` and `mruby-string-ext/test/range.rb` were added after a triage run.
 
@@ -30,7 +30,7 @@ The missing mrbgem files fall into these groups:
 
 - **Host integration not implemented**: `mruby-socket`, `mruby-dir`,
   `mruby-env`, `mruby-process`, `mruby-signal`, `mruby-io`, `mruby-task`,
-  `mruby-random`, `mruby-sleep`.
+  `mruby-sleep`.
 - **C test helpers / GC internals**: `mruby-objectspace*`,
   `mruby-os-memsize`, `mruby-test-inline-struct`, `mruby-warning`.
 - **Encoding / formatting**: `mruby-encoding*`, `mruby-sprintf`,

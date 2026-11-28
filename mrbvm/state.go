@@ -72,8 +72,8 @@ type Options struct {
 	MaxEnumerators  int
 	MaxMemory       int64
 
-	// Deterministic fixes Time.now and object_id values for reproducible
-	// execution. Clock overrides Time.now when set.
+	// Deterministic fixes Time.now, object_id values, and the default random
+	// seed for reproducible execution. Clock overrides Time.now when set.
 	Deterministic bool
 	Clock         func() time.Time
 }
@@ -109,6 +109,7 @@ type State struct {
 	EnumeratorClass        *Class
 	ComparableClass        *Class
 	GCClass                *Class
+	RandomClass            *Class
 	TimeClass              *Class
 	JSONClass              *Class
 	IOClass                *Class
@@ -231,6 +232,7 @@ type State struct {
 	panicErr      error
 	deterministic bool
 	clock         func() time.Time
+	random        randState
 	objectIDsMu   sync.Mutex
 	objectIDs     map[*Object]int64
 	nextObjectID  int64
@@ -337,6 +339,7 @@ func New(opts Options) *State {
 	s.ComparableClass.isModule = true
 	s.GCClass = newClass("GC", nil)
 	s.GCClass.isModule = true
+	s.RandomClass = newClass("Random", s.ObjectClass)
 	s.TimeClass = newClass("Time", s.ObjectClass)
 	s.JSONClass = newClass("JSON", nil)
 	s.JSONClass.isModule = true
@@ -378,7 +381,7 @@ func New(opts Options) *State {
 		s.TrueClass, s.FalseClass, s.IntegerClass, s.FloatClass,
 		s.StringClass, s.SymbolClass, s.ArrayClass, s.HashClass,
 		s.RangeClass, s.ProcClass, s.EnumerableClass, s.EnumeratorClass,
-		s.ComparableClass, s.GCClass, s.TimeClass, s.JSONClass,
+		s.ComparableClass, s.GCClass, s.RandomClass, s.TimeClass, s.JSONClass,
 		s.IOClass, s.FileClass, s.RegexpClass, s.MatchDataClass, s.FiberClass,
 		s.ExceptionClass, s.StandardErrorClass, s.RuntimeErrorClass,
 		s.ArgumentErrorClass, s.TypeErrorClass, s.NameErrorClass,
@@ -1001,6 +1004,7 @@ func New(opts Options) *State {
 		"Enumerator": s.EnumeratorClass,
 		"Comparable": s.ComparableClass,
 		"GC":         s.GCClass,
+		"Random":     s.RandomClass,
 		"Time":       s.TimeClass,
 		"JSON":       s.JSONClass,
 		"IO":         s.IOClass,
@@ -1248,6 +1252,7 @@ func New(opts Options) *State {
 	s.installTimeClass()
 	s.installJSONModule()
 	s.installGCLibrary()
+	s.installRandomLibrary()
 	s.installIOLibrary()
 	s.installFileLibrary()
 	s.installRegexpClass()
@@ -4943,7 +4948,7 @@ func (s *State) objectCloneMethod(ctx context.Context, self Value, args []Value,
 
 func (s *State) installKernelModuleFunctions() {
 	names := []string{"raise", "fail", "block_given?", "iterator?", "loop", "proc", "lambda",
-		"Integer", "Float", "String", "Array", "Hash", "__method__", "__callee__"}
+		"Integer", "Float", "String", "Array", "Hash", "rand", "srand", "__method__", "__callee__"}
 	for _, name := range names {
 		if m, ok := s.ObjectClass.methods[name]; ok {
 			s.KernelClass.classMethods[name] = m

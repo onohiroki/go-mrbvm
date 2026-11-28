@@ -86,8 +86,8 @@ coding assistance.
   and `require`; standard I/O is host-controlled
 - `State.Close` stops the fiber scheduler, waits for internal fiber/enumerator
   goroutines, and closes files still open through `File`
-- deterministic `Time.now` / `object_id`, active Fiber/Enumerator limits, and a
-  coarse `MaxMemory` budget
+- deterministic `Time.now` / `object_id` / default random seed, active
+  Fiber/Enumerator limits, and a coarse `MaxMemory` budget
 - seeded random differential runs (`vmcompat -random`) and nightly soak /
   benchmark workflows
 - `Rational` (arbitrary-precision exact parts), `Complex`, and the `Math`
@@ -98,6 +98,8 @@ coding assistance.
   strings, and `load` / `require` / `require_relative`
 - `Time` (`now`, `at`, components, `strftime`, arithmetic)
 - `JSON` (`parse`, `generate`, `dump`, `pretty_generate`)
+- `Random` (`Random.new` / `rand` / `srand` / `bytes`, seeded PCG-XSH-RR)
+  and `Array#shuffle` / `shuffle!` / `sample`
 - `File` (capability-gated) and `STDIN` / `STDOUT` / `STDERR`
   (host-controlled) with read/write/open/close, path helpers, size, and
   delete
@@ -128,7 +130,7 @@ repository as the importable `conformance` package. Every case passes with
 bytecode from both `go-mrbc` and the official mruby 4.0.0 `mrbc`.
 
 The VM is tested against the official mruby 4.0.0 core and mrbgem suites.
-The current manifests cover **43 core files** and **35 mrbgem test files**.
+The current manifests cover **43 core files** and **36 mrbgem test files**.
 `mruby-eval` passes 45/48 in `eval.rb` (one C-helper skip, two stress cases
 not run) and 14/14 in `binding.rb`. Remaining Regexp exclusions are listed in
 the roadmap; they are constructs the pure-Go `regexp2` engine cannot express,
@@ -298,7 +300,7 @@ make bundle-bench
 
 The VM uses UTF-8 character indexing for `String` (`bytesize` and the byte APIs
 remain byte-based). The core manifest covers **43** official test files and the
-gem manifest (`testdata/official-gems.txt`) covers **35** mrbgem test files,
+gem manifest (`testdata/official-gems.txt`) covers **36** mrbgem test files,
 including Array/Hash/String/Enumerable extensions, Enumerator, Method,
 metaprogramming, Rational, Complex, Regexp/MatchData, Fiber, Set, Struct,
 Data, and eval/Binding.
@@ -348,7 +350,7 @@ defer state.Close()
 `STDIN` / `STDOUT` / `STDERR` remain available so that hosts can collect script
 output; use a dedicated writer for isolation.
 
-`Deterministic` fixes `Time.now` and `object_id` for reproducible runs; `Clock` supplies an explicit clock when needed. `State` is owned by one goroutine. `Run` / `Execute` limits are per call, and
+`Deterministic` fixes `Time.now`, `object_id`, and the default random seed for reproducible runs; `Clock` supplies an explicit clock when needed. `State` is owned by one goroutine. `Run` / `Execute` limits are per call, and
 `Close` must be called after execution finishes; it is not safe to call
 `Close` concurrently with a running script. `Close` is idempotent. A call
 after `Close` returns `ErrStateClosed`; a recovered internal panic marks the
