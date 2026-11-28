@@ -29,7 +29,7 @@ go run ./cmd/runtimecompat -fail -assert mruby/test/assert.rb mruby/test/t mruby
 
 ```sh
 # go-mrbvm, with the sibling ../go-mrbc checkout
-go test -race ./...
+go test -race ./... -timeout 30m
 go test ./mrbvm -run '^$' -fuzz '^FuzzRun$' -fuzztime=30s
 go test ./mrbvm -run '^$' -fuzz '^FuzzDecodeBytecode$' -fuzztime=30s
 go run ./cmd/vmcompat -strict -stderr -corpus
