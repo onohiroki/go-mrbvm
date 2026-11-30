@@ -736,16 +736,6 @@ func (s *State) stringRegexpPartitionMethod(reverse bool) NativeFunc {
 // is searched for and answers only when the match starts at the beginning;
 // a match further along is refused and its globals cleared.
 func (s *State) stringRegexpStartWithMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	anyRegexp := false
-	for _, arg := range args {
-		if _, ok := regexpOf(arg); ok {
-			anyRegexp = true
-			break
-		}
-	}
-	if !anyRegexp {
-		return s.stringExtStartWithMethod(ctx, self, args, kw, block)
-	}
 	for _, arg := range args {
 		if _, ok := regexpOf(arg); ok {
 			if _, err := s.regexpSubjectBinary(self, false); err != nil {
@@ -764,7 +754,10 @@ func (s *State) stringRegexpStartWithMethod(ctx context.Context, self Value, arg
 			s.regexpClearGlobals()
 			continue
 		}
-		value, err := s.stringExtStartWithMethod(ctx, self, []Value{arg}, Nil, Nil)
+		// A String argument is checked through __start_with?, so a String
+		// subclass can override the comparison without exposing the argument
+		// list to ObjectSpace.
+		value, err := s.call(ctx, self, "__start_with?", []Value{arg}, Nil, Nil)
 		if err != nil {
 			return Nil, err
 		}

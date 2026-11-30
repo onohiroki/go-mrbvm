@@ -31,6 +31,7 @@ func (s *State) installStringExtensionLibrary() {
 	class.define("prepend", s.stringExtPrependMethod)
 	class.define("insert", s.stringExtInsertMethod)
 	class.define("start_with?", s.stringExtStartWithMethod)
+	class.define("__start_with?", s.stringExtStartWithMethod)
 	class.define("end_with?", s.stringExtEndWithMethod)
 	class.define("partition", s.stringExtPartitionMethod)
 	class.define("rpartition", s.stringExtRpartitionMethod)
