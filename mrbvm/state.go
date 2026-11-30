@@ -109,6 +109,7 @@ type State struct {
 	EnumeratorClass        *Class
 	ComparableClass        *Class
 	GCClass                *Class
+	ObjectSpaceModule      *Class
 	RandomClass            *Class
 	TimeClass              *Class
 	JSONClass              *Class
@@ -339,6 +340,8 @@ func New(opts Options) *State {
 	s.ComparableClass.isModule = true
 	s.GCClass = newClass("GC", nil)
 	s.GCClass.isModule = true
+	s.ObjectSpaceModule = newClass("ObjectSpace", nil)
+	s.ObjectSpaceModule.isModule = true
 	s.RandomClass = newClass("Random", s.ObjectClass)
 	s.TimeClass = newClass("Time", s.ObjectClass)
 	s.JSONClass = newClass("JSON", nil)
@@ -381,7 +384,7 @@ func New(opts Options) *State {
 		s.TrueClass, s.FalseClass, s.IntegerClass, s.FloatClass,
 		s.StringClass, s.SymbolClass, s.ArrayClass, s.HashClass,
 		s.RangeClass, s.ProcClass, s.EnumerableClass, s.EnumeratorClass,
-		s.ComparableClass, s.GCClass, s.RandomClass, s.TimeClass, s.JSONClass,
+		s.ComparableClass, s.GCClass, s.ObjectSpaceModule, s.RandomClass, s.TimeClass, s.JSONClass,
 		s.IOClass, s.FileClass, s.RegexpClass, s.MatchDataClass, s.FiberClass,
 		s.ExceptionClass, s.StandardErrorClass, s.RuntimeErrorClass,
 		s.ArgumentErrorClass, s.TypeErrorClass, s.NameErrorClass,
@@ -1001,17 +1004,18 @@ func New(opts Options) *State {
 		"Float":   s.FloatClass, "String": s.StringClass, "Symbol": s.SymbolClass,
 		"Array": s.ArrayClass, "Hash": s.HashClass, "Range": s.RangeClass,
 		"Rational": s.RationalClass, "Complex": s.ComplexClass, "Math": s.MathClass, "Set": s.SetClass, "Struct": s.StructClass, "Data": s.DataClass, "Proc": s.ProcClass, "Method": s.MethodClass, "UnboundMethod": s.UnboundMethodClass, "Enumerable": s.EnumerableClass,
-		"Enumerator": s.EnumeratorClass,
-		"Comparable": s.ComparableClass,
-		"GC":         s.GCClass,
-		"Random":     s.RandomClass,
-		"Time":       s.TimeClass,
-		"JSON":       s.JSONClass,
-		"IO":         s.IOClass,
-		"File":       s.FileClass,
-		"Regexp":     s.RegexpClass,
-		"MatchData":  s.MatchDataClass,
-		"Fiber":      s.FiberClass, "Binding": s.BindingClass,
+		"Enumerator":  s.EnumeratorClass,
+		"Comparable":  s.ComparableClass,
+		"GC":          s.GCClass,
+		"ObjectSpace": s.ObjectSpaceModule,
+		"Random":      s.RandomClass,
+		"Time":        s.TimeClass,
+		"JSON":        s.JSONClass,
+		"IO":          s.IOClass,
+		"File":        s.FileClass,
+		"Regexp":      s.RegexpClass,
+		"MatchData":   s.MatchDataClass,
+		"Fiber":       s.FiberClass, "Binding": s.BindingClass,
 		"Exception":     s.ExceptionClass,
 		"StandardError": s.StandardErrorClass, "RuntimeError": s.RuntimeErrorClass,
 		"ArgumentError": s.ArgumentErrorClass, "TypeError": s.TypeErrorClass,
@@ -1252,6 +1256,7 @@ func New(opts Options) *State {
 	s.installTimeClass()
 	s.installJSONModule()
 	s.installGCLibrary()
+	s.installObjectSpaceLibrary()
 	s.installRandomLibrary()
 	s.installIOLibrary()
 	s.installFileLibrary()

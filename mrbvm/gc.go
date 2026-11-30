@@ -30,6 +30,7 @@ func (s *State) installGCLibrary() {
 	class.classMethods["stat"] = &method{owner: class, name: "stat", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		var stats runtime.MemStats
 		runtime.ReadMemStats(&stats)
+		live := int64(len(s.liveObjects()))
 		entries := []hashEntry{
 			{key: SymbolValue("count"), value: IntValue(int64(stats.NumGC))},
 			{key: SymbolValue("heap_alloc"), value: IntValue(int64(stats.HeapAlloc))},
@@ -38,7 +39,7 @@ func (s *State) installGCLibrary() {
 			{key: SymbolValue("mallocs"), value: IntValue(int64(stats.Mallocs))},
 			{key: SymbolValue("frees"), value: IntValue(int64(stats.Frees))},
 			{key: SymbolValue("debt"), value: IntValue(0)},
-			{key: SymbolValue("live"), value: IntValue(0)},
+			{key: SymbolValue("live"), value: IntValue(live)},
 		}
 		return HashValue(entries), nil
 	}}
