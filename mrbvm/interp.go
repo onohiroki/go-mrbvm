@@ -1453,7 +1453,15 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			args, kw, block, err := s.sendArguments(ctx, irep, regs, int(in.Operands[0]), in.Operands[2], true)
 			if err != nil {
-				return Nil, err
+				np, rv, done, fatal := dispatch(err, in.Offset)
+				if fatal != nil {
+					return Nil, fatal
+				}
+				if done {
+					return rv, nil
+				}
+				pc = np - 1
+				continue
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, irep.Syms[in.Operands[1]]); err != nil {
@@ -1652,7 +1660,15 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				var err error
 				args, kw, block, err = s.sendArguments(ctx, irep, regs, a, argInfo, true)
 				if err != nil {
-					return Nil, err
+					np, rv, done, fatal := dispatch(err, in.Offset)
+					if fatal != nil {
+						return Nil, fatal
+					}
+					if done {
+						return rv, nil
+					}
+					pc = np - 1
+					continue
 				}
 			}
 			if line := lineAt[pc]; line != 0 {
@@ -1773,7 +1789,15 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			default:
 				args, kw, block, err = s.sendArguments(ctx, irep, regs, a, in.Operands[2], false)
 				if err != nil {
-					return Nil, err
+					np, rv, done, fatal := dispatch(err, in.Offset)
+					if fatal != nil {
+						return Nil, fatal
+					}
+					if done {
+						return rv, nil
+					}
+					pc = np - 1
+					continue
 				}
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
@@ -2724,13 +2748,21 @@ func (s *State) prepareBlockArgument(ctx context.Context, block Value) (Value, e
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "wrong argument type "+name+" (expected Proc)")}
 	}
 	if proc.Kind() != KindObject || proc.obj == nil {
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "to_proc did not return a Proc")}
+		return Nil, s.blockToProcError(ctx, block)
 	}
 	switch proc.obj.data.(type) {
 	case *blockData, *nativeBlockData:
 		return proc, nil
 	}
-	return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "to_proc did not return a Proc")}
+	return Nil, s.blockToProcError(ctx, block)
+}
+
+func (s *State) blockToProcError(ctx context.Context, block Value) error {
+	text := block.ToS()
+	if value, err := s.call(ctx, block, "to_s", nil, Nil, Nil); err == nil {
+		text = value.ToS()
+	}
+	return &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, text+" cannot be converted to Proc by #to_proc")}
 }
 
 // builtinIdentityEqual is the `obj == obj` shortcut. It applies only while
