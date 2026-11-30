@@ -486,8 +486,18 @@ func (s *State) methodInspectMethod(ctx context.Context, self Value, args []Valu
 	}
 	owner := ""
 	if data.owner != nil {
-		if data.owner.singletonOf != nil {
+		if prefix == "UnboundMethod" && data.owner.isSingleton {
+			owner = s.classValue(data.owner).Inspect()
+		} else if data.owner.singletonOf != nil {
 			owner = s.classValue(data.owner.singletonOf).Inspect()
+		} else if data.owner.singletonOwner.obj != nil {
+			// A singleton method on an ordinary object displays the receiver
+			// through its to_s, matching Method#inspect.
+			value, err := s.call(ctx, data.owner.singletonOwner, "to_s", nil, Nil, Nil)
+			if err != nil {
+				return Nil, err
+			}
+			owner = value.ToS()
 		} else if data.owner.name != "" && !strings.HasPrefix(data.owner.name, "#<") {
 			owner = data.owner.name
 		} else {
@@ -496,7 +506,12 @@ func (s *State) methodInspectMethod(ctx context.Context, self Value, args []Valu
 	} else if data.receiver.obj != nil {
 		owner = data.receiver.Inspect()
 	}
-	return StringValue(fmt.Sprintf("#<%s: %s#%s>", prefix, owner, data.name)), nil
+	separator := "#"
+	if prefix != "UnboundMethod" && data.owner != nil &&
+		(data.owner.isSingleton || data.owner.singletonOf != nil || data.owner.singletonOwner.obj != nil) {
+		separator = "."
+	}
+	return StringValue(fmt.Sprintf("#<%s: %s%s%s>", prefix, owner, separator, data.name)), nil
 }
 
 func (s *State) methodEqualMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
