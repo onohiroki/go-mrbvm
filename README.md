@@ -133,7 +133,7 @@ repository as the importable `conformance` package. Every case passes with
 bytecode from both `go-mrbc` and the official mruby 4.0.0 `mrbc`.
 
 The VM is tested against the official mruby 4.0.0 core and mrbgem suites.
-The current manifests cover **43 core files** and **38 mrbgem test files**.
+The current manifests cover **43 core files** and **39 mrbgem test files**.
 `mruby-eval` passes 45/48 in `eval.rb` (one C-helper skip, two stress cases
 not run) and 14/14 in `binding.rb`. Remaining Regexp exclusions are listed in
 the roadmap; they are constructs the pure-Go `regexp2` engine cannot express,
@@ -144,6 +144,7 @@ Design and plan:
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.2.1.md](docs/release-notes/v0.2.1.md) — v0.2.1 ObjectSpace suite and inspect fixes
 - [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md) — v0.2.0 ObjectSpace, finalizers, and weak maps
 - [docs/release-notes/v0.1.6.md](docs/release-notes/v0.1.6.md) — v0.1.6 Random.bytes limit fix
 - [docs/release-notes/v0.1.5.md](docs/release-notes/v0.1.5.md) — v0.1.5 Random and shuffle notes
@@ -217,12 +218,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.2.0 release is available from the Go module proxy:
+The v0.2.1 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.2.0
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.2.0
-go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.2.0
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.2.1
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.2.1
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.2.1
 ```
 
 Or build all commands from a checkout:
@@ -306,7 +307,7 @@ make bundle-bench
 
 The VM uses UTF-8 character indexing for `String` (`bytesize` and the byte APIs
 remain byte-based). The core manifest covers **43** official test files and the
-gem manifest (`testdata/official-gems.txt`) covers **38** mrbgem test files,
+gem manifest (`testdata/official-gems.txt`) covers **39** mrbgem test files,
 including Array/Hash/String/Enumerable extensions, Enumerator, Method,
 metaprogramming, Rational, Complex, Regexp/MatchData, Fiber, Set, Struct,
 Data, and eval/Binding.

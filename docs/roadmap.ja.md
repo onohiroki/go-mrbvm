@@ -22,7 +22,7 @@
   - `Integer` / `Float` の演算子メソッド層、`send` / alias /
     リフレクション、再定義時の opcode フォールバック
   - 公式テスト **43 ファイル**が成功（`testdata/official.txt`）
-  - mrbgem テスト **22 スイート / 38 ファイル**が成功（`testdata/official-gems.txt`）
+  - mrbgem テスト **23 スイート / 39 ファイル**が成功（`testdata/official-gems.txt`）
   - 言語意味論 L0–L4 完了（Symbol/Proc/Array/Hash/String/Enumerable/
     Enumerator/Kernel/メタプログラミング/Method/Rational/Complex/
     Regexp/Fiber/eval 基盤）
@@ -504,14 +504,15 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   - singleton / unbound method の inspect
   - Struct keyword_init の Hash 引数と未知キーの `to_s`
   - `String#start_with?` の `__start_with?` ディスパッチ
-- 公式 `mruby-objectspace-finalizer/test/finalizer.rb` 6/6、
+- 公式 `mruby-objectspace/test/objectspace.rb` 13/13、
+  `mruby-objectspace-finalizer/test/finalizer.rb` 6/6、
   `mruby-objectspace-weakmap/test/weakmap.rb` 13/13 が成功
+  - `__gc_root_survivors` は C API の登録数を模す互換ヘルパ
 - 制限
   - `each_object` は到達可能オブジェクトのみ（未回収ゴミは含まない）
-  - `memsize_of` は shallow size。共有バッファは二重計上し得る
+  - `memsize_of` は shallow size。`memsize_of_all` は共有バッファを重複排除
   - `MaxMemory` は live VM object の shallow size 合計で判定（Go heap 全体は見ない）
-  - `mruby-objectspace/test/objectspace.rb` と `mruby-os-memsize` は
-    C テストヘルパ依存のため manifest 外
+  - `mruby-os-memsize` は C の `__memsize_*` ヘルパ依存のため manifest 外
 
 ## 5. 品質ゲート
 
@@ -547,7 +548,7 @@ go run ./cmd/mrbtest -manifest testdata/official-gems.txt
 ## 7. マイルストーン目安
 
 - **VM-4a**: `t/array.rb` 完了（2026-11-22）、conformance 38
-- **VM-4b**: 公式テスト 43 ファイル、mrbgem 38 ファイル（達成）
+- **VM-4b**: 公式テスト 43 ファイル、mrbgem 39 ファイル（達成）
 - **VM-4c**: backtrace / reflection / exception 系テスト（達成、高度な cause 連鎖は継続）
 - **VM-5**: ホスト API とサンドボックス（達成）
 - **VM-6**: `gomirb` / Time / JSON / IO / Regexp / Fiber / 履歴・補完 / 言語意味論 L0–L4 完了、デバッガと残りの gem suite が残り
