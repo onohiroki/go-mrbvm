@@ -509,7 +509,7 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
 - 制限
   - `each_object` は到達可能オブジェクトのみ（未回収ゴミは含まない）
   - `memsize_of` は shallow size。共有バッファは二重計上し得る
-  - `MaxMemory` は引き続き coarse な Go heap 予算
+  - `MaxMemory` は live VM object の shallow size 合計で判定（Go heap 全体は見ない）
   - `mruby-objectspace/test/objectspace.rb` と `mruby-os-memsize` は
     C テストヘルパ依存のため manifest 外
 

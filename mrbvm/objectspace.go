@@ -214,6 +214,17 @@ var (
 	objectSpaceSignalSize     = int64(unsafe.Sizeof(signalData{}))
 )
 
+func (s *State) liveBytes() int64 {
+	total := int64(0)
+	for _, item := range s.liveObjects() {
+		if internalObject(item.object) {
+			continue
+		}
+		total += memsizeOfValue(item.value)
+	}
+	return total
+}
+
 func memsizeOfValue(value Value) int64 {
 	switch value.Kind() {
 	case KindNil, KindFalse, KindTrue, KindInt, KindFloat, KindSymbol:

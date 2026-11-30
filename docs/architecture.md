@@ -377,7 +377,7 @@ Required limits:
 - maximum array/hash/string size
 - maximum active Fiber and Enumerator counts
 - maximum output size (stdout and stderr share one budget)
-- `MaxMemory`: coarse heap-growth accounting checked at instruction boundaries
+- `MaxMemory`: live VM object size accounting checked at instruction boundaries
 - precise per-object memory accounting and `ObjectSpace` are planned
 
 Capability policy:

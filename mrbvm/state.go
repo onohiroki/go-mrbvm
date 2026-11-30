@@ -215,7 +215,7 @@ type State struct {
 	maxFibers          int
 	maxEnumerators     int
 	maxMemory          int64
-	memoryBase         uint64
+	memoryBase         int64
 	resourceMu         sync.Mutex
 	activeFibers       int
 	activeEnumerators  int

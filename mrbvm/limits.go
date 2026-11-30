@@ -3,7 +3,6 @@ package mrbvm
 import (
 	"errors"
 	"io"
-	"runtime"
 	"time"
 )
 
@@ -123,9 +122,7 @@ func (s *State) checkExecutionLimits() error {
 			return errTimeLimit
 		}
 		if s.maxMemory > 0 {
-			var stats runtime.MemStats
-			runtime.ReadMemStats(&stats)
-			if stats.HeapAlloc > s.memoryBase+uint64(s.maxMemory) {
+			if s.liveBytes() > s.memoryBase+s.maxMemory {
 				return errMemoryLimit
 			}
 		}
@@ -143,9 +140,6 @@ func (s *State) resetLimits() {
 		s.outputBudget.exceeded = false
 	}
 	if s.maxMemory > 0 {
-		runtime.GC()
-		var stats runtime.MemStats
-		runtime.ReadMemStats(&stats)
-		s.memoryBase = stats.HeapAlloc
+		s.memoryBase = s.liveBytes()
 	}
 }

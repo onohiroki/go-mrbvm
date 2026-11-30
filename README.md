@@ -80,14 +80,14 @@ coding assistance.
   `DefineConst`, `Send`, `Raise`, and value conversion helpers
 - sandbox limits: instructions, wall time, call depth, output bytes
   (stdout and stderr), array/hash/string sizes, active Fiber/Enumerator
-  counts, and a coarse `MaxMemory` budget; budgets reset for each
+  counts, and a live-object `MaxMemory` budget; budgets reset for each
   `Run` / `Execute`
 - a capability policy (`sandbox.Policy`) enforced for files, `eval`, `load`,
   and `require`; standard I/O is host-controlled
 - `State.Close` stops the fiber scheduler, waits for internal fiber/enumerator
   goroutines, and closes files still open through `File`
 - deterministic `Time.now` / `object_id` / default random seed, active
-  Fiber/Enumerator limits, and a coarse `MaxMemory` budget
+  Fiber/Enumerator limits, and a live-object `MaxMemory` budget
 - seeded random differential runs (`vmcompat -random`) and nightly soak /
   benchmark workflows
 - `Rational` (arbitrary-precision exact parts), `Complex`, and the `Math`
