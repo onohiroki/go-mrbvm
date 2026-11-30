@@ -201,6 +201,16 @@ func (s *State) structInitializeMethod(ctx context.Context, self Value, args []V
 	hasKeywords := hasKw && len(kwData.entries) > 0
 
 	if keywordMode {
+		// keyword_init structs accept a single Hash positional argument as
+		// the keyword set, which is how mruby reports unknown keywords.
+		if len(positional) == 1 && kwData == nil {
+			if data, ok := hashDataOf(positional[0]); ok {
+				kwData = data
+				hasKw = true
+				hasKeywords = len(data.entries) > 0
+				positional = nil
+			}
+		}
 		if len(positional) > 0 {
 			return Nil, argumentCountError(s, len(positional), "0")
 		}
@@ -226,9 +236,9 @@ func (s *State) structInitializeMethod(ctx context.Context, self Value, args []V
 	assignKeyword := func() error {
 		var unknown []string
 		for _, entry := range kwData.entries {
-			name := entry.key.String()
 			found := false
 			if entry.key.Kind() == KindSymbol {
+				name := entry.key.String()
 				for i, member := range members {
 					if member == name {
 						values[i] = entry.value
@@ -238,7 +248,15 @@ func (s *State) structInitializeMethod(ctx context.Context, self Value, args []V
 				}
 			}
 			if !found {
-				unknown = append(unknown, entry.key.ToS())
+				text := entry.key.ToS()
+				if entry.key.Kind() == KindObject {
+					value, err := s.call(ctx, entry.key, "to_s", nil, Nil, Nil)
+					if err != nil {
+						return err
+					}
+					text = value.ToS()
+				}
+				unknown = append(unknown, text)
 			}
 		}
 		if len(unknown) > 0 {
