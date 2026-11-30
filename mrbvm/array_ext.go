@@ -133,7 +133,7 @@ func (s *State) arrayAtMethod(ctx context.Context, self Value, args []Value, kw 
 
 func (s *State) arrayUniqValues(ctx context.Context, values []Value, block Value) ([]Value, error) {
 	result := make([]Value, 0, len(values))
-	keys := make([]Value, 0, len(values))
+	keys := &hashData{}
 	for _, value := range values {
 		key := value
 		if !block.IsNil() {
@@ -143,15 +143,11 @@ func (s *State) arrayUniqValues(ctx context.Context, values []Value, block Value
 				return nil, err
 			}
 		}
-		duplicate := false
-		for _, existing := range keys {
-			if arrayEql(existing, key) {
-				duplicate = true
-				break
-			}
+		added, err := s.arraySetAdd(ctx, keys, key)
+		if err != nil {
+			return nil, err
 		}
-		if !duplicate {
-			keys = append(keys, key)
+		if added {
 			result = append(result, value)
 		}
 	}
@@ -193,13 +189,32 @@ func (s *State) arrayArgumentValues(arg Value) ([]Value, error) {
 	return data.values, nil
 }
 
-func (s *State) arrayContainsEql(values []Value, target Value) bool {
+func (s *State) arraySetFromValues(ctx context.Context, values []Value) (*hashData, error) {
+	set := &hashData{}
 	for _, value := range values {
-		if arrayEql(value, target) {
-			return true
+		if _, err := s.arraySetAdd(ctx, set, value); err != nil {
+			return nil, err
 		}
 	}
-	return false
+	return set, nil
+}
+
+func (s *State) arraySetAdd(ctx context.Context, set *hashData, value Value) (bool, error) {
+	if _, found, err := s.hashLookupKey(ctx, set, value); err != nil {
+		return false, err
+	} else if found {
+		return false, nil
+	}
+	set.entries = append(set.entries, hashEntry{key: value, value: True})
+	set.index = nil
+	set.indexBuilt = 0
+	set.version++
+	return true, nil
+}
+
+func (s *State) arraySetContains(ctx context.Context, set *hashData, value Value) (bool, error) {
+	_, found, err := s.hashLookupKey(ctx, set, value)
+	return found, err
 }
 
 func (s *State) arraySubtractMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -210,9 +225,17 @@ func (s *State) arraySubtractMethod(ctx context.Context, self Value, args []Valu
 	if err != nil {
 		return Nil, err
 	}
+	set, err := s.arraySetFromValues(ctx, other)
+	if err != nil {
+		return Nil, err
+	}
 	var result []Value
 	for _, value := range arrayValues(self) {
-		if !s.arrayContainsEql(other, value) {
+		found, err := s.arraySetContains(ctx, set, value)
+		if err != nil {
+			return Nil, err
+		}
+		if !found {
 			result = append(result, value)
 		}
 	}
@@ -245,9 +268,25 @@ func (s *State) arrayIntersectMethod(ctx context.Context, self Value, args []Val
 	if err != nil {
 		return Nil, err
 	}
+	set, err := s.arraySetFromValues(ctx, other)
+	if err != nil {
+		return Nil, err
+	}
+	resultSet := &hashData{}
 	var result []Value
 	for _, value := range arrayValues(self) {
-		if s.arrayContainsEql(other, value) && !s.arrayContainsEql(result, value) {
+		found, err := s.arraySetContains(ctx, set, value)
+		if err != nil {
+			return Nil, err
+		}
+		if !found {
+			continue
+		}
+		added, err := s.arraySetAdd(ctx, resultSet, value)
+		if err != nil {
+			return Nil, err
+		}
+		if added {
 			result = append(result, value)
 		}
 	}
@@ -271,24 +310,25 @@ func (s *State) arrayUnionMethod(ctx context.Context, self Value, args []Value, 
 }
 
 func (s *State) arrayDifferenceMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	excluded := make([][]Value, len(args))
-	for i, arg := range args {
+	excluded := &hashData{}
+	for _, arg := range args {
 		values, err := s.arrayArgumentValues(arg)
 		if err != nil {
 			return Nil, err
 		}
-		excluded[i] = values
+		for _, value := range values {
+			if _, err := s.arraySetAdd(ctx, excluded, value); err != nil {
+				return Nil, err
+			}
+		}
 	}
 	var result []Value
 	for _, value := range arrayValues(self) {
-		drop := false
-		for _, values := range excluded {
-			if s.arrayContainsEql(values, value) {
-				drop = true
-				break
-			}
+		found, err := s.arraySetContains(ctx, excluded, value)
+		if err != nil {
+			return Nil, err
 		}
-		if !drop {
+		if !found {
 			result = append(result, value)
 		}
 	}
@@ -299,24 +339,40 @@ func (s *State) arrayIntersectionMethod(ctx context.Context, self Value, args []
 	if len(args) == 0 {
 		return ArrayValue(append([]Value(nil), arrayValues(self)...)), nil
 	}
-	others := make([][]Value, len(args))
+	others := make([]*hashData, len(args))
 	for i, arg := range args {
 		values, err := s.arrayArgumentValues(arg)
 		if err != nil {
 			return Nil, err
 		}
-		others[i] = values
+		set, err := s.arraySetFromValues(ctx, values)
+		if err != nil {
+			return Nil, err
+		}
+		others[i] = set
 	}
+	resultSet := &hashData{}
 	var result []Value
 	for _, value := range arrayValues(self) {
 		present := true
-		for _, values := range others {
-			if !s.arrayContainsEql(values, value) {
+		for _, set := range others {
+			found, err := s.arraySetContains(ctx, set, value)
+			if err != nil {
+				return Nil, err
+			}
+			if !found {
 				present = false
 				break
 			}
 		}
-		if present && !s.arrayContainsEql(result, value) {
+		if !present {
+			continue
+		}
+		added, err := s.arraySetAdd(ctx, resultSet, value)
+		if err != nil {
+			return Nil, err
+		}
+		if added {
 			result = append(result, value)
 		}
 	}
@@ -331,8 +387,16 @@ func (s *State) arrayIntersectPMethod(ctx context.Context, self Value, args []Va
 	if err != nil {
 		return Nil, err
 	}
+	set, err := s.arraySetFromValues(ctx, other)
+	if err != nil {
+		return Nil, err
+	}
 	for _, value := range arrayValues(self) {
-		if s.arrayContainsEql(other, value) {
+		found, err := s.arraySetContains(ctx, set, value)
+		if err != nil {
+			return Nil, err
+		}
+		if found {
 			return True, nil
 		}
 	}
