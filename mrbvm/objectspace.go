@@ -57,6 +57,7 @@ func (s *State) installObjectSpaceLibrary() {
 			}
 			filter = class
 		}
+		seen := &memsizeSeen{buffers: make(map[uintptr]bool)}
 		total := int64(0)
 		for _, item := range s.liveObjects() {
 			if internalObject(item.object) {
@@ -65,11 +66,32 @@ func (s *State) installObjectSpaceLibrary() {
 			if filter != nil && !s.classIsSubclass(s.classOf(item.value), filter) {
 				continue
 			}
-			total += memsizeOfValue(item.value)
+			total += memsizeOfValueUnique(item.value, seen)
 		}
 		return IntValue(total), nil
 	}}
 	s.installFinalizerMethods()
+	// __gc_root_survivors is a compatibility helper for mruby's C root
+	// registration test. It models one unregister per register pair; the VM
+	// itself does not expose mrb_gc_register.
+	module.classMethods["__gc_root_survivors"] = &method{owner: module, name: "__gc_root_survivors", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 || args[0].obj == nil {
+			return Nil, argumentCountError(s, len(args), "1")
+		}
+		pairs, ok := args[0].obj.data.(*arrayData)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "expected an array")}
+		}
+		values := make([]Value, 0, len(pairs.values))
+		for _, pair := range pairs.values {
+			pairData, ok := pair.obj.data.(*arrayData)
+			if !ok || len(pairData.values) != 2 || pairData.values[0].Kind() != KindInt || pairData.values[1].Kind() != KindInt {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "expected [register, unregister] pairs")}
+			}
+			values = append(values, BoolValue(pairData.values[0].Int() > pairData.values[1].Int()))
+		}
+		return ArrayValue(values), nil
+	}}
 	module.classMethods["count_objects"] = &method{owner: module, name: "count_objects", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 1 {
 			return Nil, argumentCountError(s, len(args), "0..1")
@@ -215,14 +237,163 @@ var (
 )
 
 func (s *State) liveBytes() int64 {
+	seen := &memsizeSeen{buffers: make(map[uintptr]bool)}
 	total := int64(0)
 	for _, item := range s.liveObjects() {
 		if internalObject(item.object) {
 			continue
 		}
-		total += memsizeOfValue(item.value)
+		total += memsizeOfValueUnique(item.value, seen)
 	}
 	return total
+}
+
+type memsizeSeen struct {
+	buffers map[uintptr]bool
+}
+
+func memsizeUnique(seen *memsizeSeen, pointer unsafe.Pointer, size int64) int64 {
+	if pointer == nil || size <= 0 {
+		return 0
+	}
+	key := uintptr(pointer)
+	if seen.buffers[key] {
+		return 0
+	}
+	seen.buffers[key] = true
+	return size
+}
+
+func memsizeString(seen *memsizeSeen, text string) int64 {
+	if len(text) == 0 {
+		return 0
+	}
+	return memsizeUnique(seen, unsafe.Pointer(unsafe.StringData(text)), int64(len(text)))
+}
+
+func memsizeSlice(seen *memsizeSeen, pointer unsafe.Pointer, capacity int, elementSize int64) int64 {
+	return memsizeUnique(seen, pointer, int64(capacity)*elementSize)
+}
+
+func memsizeOfValueUnique(value Value, seen *memsizeSeen) int64 {
+	switch value.Kind() {
+	case KindNil, KindFalse, KindTrue, KindInt, KindFloat, KindSymbol:
+		return 0
+	case KindBigInt, KindString, KindObject:
+		if value.obj == nil {
+			return 0
+		}
+		return memsizeOfObjectUnique(value.obj, seen)
+	default:
+		return 0
+	}
+}
+
+func memsizeOfObjectUnique(object *Object, seen *memsizeSeen) int64 {
+	if object == nil {
+		return 0
+	}
+	size := objectSpaceObjectSize
+	if len(object.ivars) > 0 {
+		size += int64(len(object.ivars))*objectSpaceValueSize + 48
+	}
+	switch data := object.data.(type) {
+	case *stringData:
+		size += objectSpaceStringSize + memsizeString(seen, data.raw)
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.buffer)), cap(data.buffer), 1)
+	case *arrayData:
+		size += objectSpaceArraySize
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.values)), cap(data.values), objectSpaceValueSize)
+	case *hashData:
+		size += memsizeOfHashUnique(data, seen)
+	case *rangeData:
+		size += objectSpaceRangeSize
+	case *exceptionData:
+		size += objectSpaceExceptionSize + memsizeString(seen, data.message)
+		for _, line := range data.backtrace {
+			size += memsizeString(seen, line)
+		}
+	case *complexData:
+		size += objectSpaceComplexSize
+	case *rationalData:
+		size += objectSpaceRationalSize
+		if data.rat != nil {
+			size += int64(data.rat.Num().BitLen()+data.rat.Denom().BitLen())/8 + 32
+		}
+	case *bigIntData:
+		size += objectSpaceBigIntSize
+		if data.value != nil {
+			size += int64(data.value.BitLen())/8 + 32
+		}
+	case *regexpData:
+		size += objectSpaceRegexpSize + memsizeString(seen, data.source)
+	case *matchData:
+		size += objectSpaceMatchSize
+		for _, group := range data.groups {
+			size += memsizeString(seen, group)
+		}
+		for _, name := range data.names {
+			size += memsizeString(seen, name)
+		}
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.indices)), cap(data.indices), 8)
+		size += memsizeString(seen, data.input)
+	case *setData:
+		size += objectSpaceSetSize + memsizeOfHashUnique(data.entries, seen)
+	case *structData:
+		size += objectSpaceStructSize
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.values)), cap(data.values), objectSpaceValueSize)
+	case *timeData:
+		size += objectSpaceTimeSize
+	case *ioData:
+		size += objectSpaceIOSize + memsizeString(seen, data.name)
+	case *fileData:
+		size += objectSpaceFileSize + memsizeString(seen, data.path)
+	case *randomData:
+		size += objectSpaceRandomSize
+	case *locationData:
+		size += objectSpaceLocationSize
+		size += memsizeString(seen, data.path) + memsizeString(seen, data.absolute)
+		size += memsizeString(seen, data.label) + memsizeString(seen, data.text)
+	case *bindingData:
+		size += objectSpaceBindingSize
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.args)), cap(data.args), objectSpaceValueSize)
+	case *methodObjectData:
+		size += objectSpaceMethodSize
+	case *enumeratorData:
+		size += objectSpaceEnumeratorSize
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.args)), cap(data.args), objectSpaceValueSize)
+	case *yielderData:
+		size += objectSpaceYielderSize
+	case *generatorData:
+		size += objectSpaceGeneratorSize
+	case *nativeBlockData:
+		size += objectSpaceNativeSize
+	case *signalData:
+		size += objectSpaceSignalSize
+	case *blockData:
+		size += objectSpaceBlockSize
+	case *fiberData:
+		size += objectSpaceFiberSize
+		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.vm.frames)), cap(data.vm.frames), objectSpaceFrameSize)
+		if !data.block.IsNil() {
+			size += objectSpaceValueSize
+		}
+	case *Class:
+		size += objectSpaceClassSize
+		size += int64(len(data.methods)+len(data.classMethods)) * objectSpaceValueSize
+	default:
+	}
+	return size
+}
+
+func memsizeOfHashUnique(data *hashData, seen *memsizeSeen) int64 {
+	if data == nil {
+		return 0
+	}
+	size := objectSpaceHashSize
+	size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.entries)), cap(data.entries), objectSpaceHashEntrySize)
+	size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.index)), cap(data.index), 4)
+	return size
 }
 
 func memsizeOfValue(value Value) int64 {

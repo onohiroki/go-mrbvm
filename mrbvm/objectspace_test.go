@@ -192,6 +192,24 @@ p [one > 0, all == one * 10, ObjectSpace.memsize_of_all >= one]
 	}
 }
 
+func TestObjectSpaceMemsizeOfAllDeduplicatesBuffers(t *testing.T) {
+	source := `
+s = "x" * 1000
+before = ObjectSpace.memsize_of_all(String)
+t = s.dup
+after = ObjectSpace.memsize_of_all(String)
+growth = after - before
+p [growth > 0, growth < ObjectSpace.memsize_of(s)]
+`
+	out, err := runWithOptions(t, source, mrbvm.Options{})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	if want := "[true, true]\n"; out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
 func TestObjectSpaceCountObjectsError(t *testing.T) {
 	_, err := runWithOptions(t, `ObjectSpace.count_objects("x")`, mrbvm.Options{})
 	if err == nil || !strings.Contains(err.Error(), "expected Hash") {

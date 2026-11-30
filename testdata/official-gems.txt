@@ -37,3 +37,4 @@ mruby-string-ext/test/range.rb
 mruby-random/test/random.rb
 mruby-objectspace-finalizer/test/finalizer.rb
 mruby-objectspace-weakmap/test/weakmap.rb
+mruby-objectspace/test/objectspace.rb
