@@ -146,6 +146,52 @@ p h[:TOTAL] > 0
 	}
 }
 
+func TestObjectSpaceMemsizeOf(t *testing.T) {
+	source := `
+p [
+  ObjectSpace.memsize_of(1),
+  ObjectSpace.memsize_of(:a),
+  ObjectSpace.memsize_of(true),
+  ObjectSpace.memsize_of("a") > 0,
+  ObjectSpace.memsize_of([]) > 0,
+  ObjectSpace.memsize_of(Array.new(16)) > ObjectSpace.memsize_of([]),
+  ObjectSpace.memsize_of(Class.new) > 0,
+  ObjectSpace.memsize_of(Proc.new { 1 }) > 0,
+  ObjectSpace.memsize_of(Fiber.allocate) < ObjectSpace.memsize_of(Fiber.new {})
+]
+`
+	out, err := runWithOptions(t, source, mrbvm.Options{})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	want := "[0, 0, 0, true, true, true, true, true, true]\n"
+	if out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
+func TestObjectSpaceMemsizeOfAll(t *testing.T) {
+	source := `
+klass = Class.new do
+  def initialize
+    @a = "a"
+    @b = "b"
+  end
+end
+values = Array.new(10) { klass.new }
+one = ObjectSpace.memsize_of(values.first)
+all = ObjectSpace.memsize_of_all(klass)
+p [one > 0, all == one * 10, ObjectSpace.memsize_of_all >= one]
+`
+	out, err := runWithOptions(t, source, mrbvm.Options{})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	if want := "[true, true, true]\n"; out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
 func TestObjectSpaceCountObjectsError(t *testing.T) {
 	_, err := runWithOptions(t, `ObjectSpace.count_objects("x")`, mrbvm.Options{})
 	if err == nil || !strings.Contains(err.Error(), "expected Hash") {

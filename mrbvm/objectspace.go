@@ -3,6 +3,7 @@ package mrbvm
 import (
 	"context"
 	"sort"
+	"unsafe"
 )
 
 func (s *State) installObjectSpaceLibrary() {
@@ -37,6 +38,36 @@ func (s *State) installObjectSpaceLibrary() {
 			count++
 		}
 		return IntValue(int64(count)), nil
+	}}
+	module.classMethods["memsize_of"] = &method{owner: module, name: "memsize_of", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, argumentCountError(s, len(args), "1")
+		}
+		return IntValue(memsizeOfValue(args[0])), nil
+	}}
+	module.classMethods["memsize_of_all"] = &method{owner: module, name: "memsize_of_all", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) > 1 {
+			return Nil, argumentCountError(s, len(args), "0..1")
+		}
+		var filter *Class
+		if len(args) == 1 {
+			class, ok := s.asClass(args[0])
+			if !ok {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "class or module required")}
+			}
+			filter = class
+		}
+		total := int64(0)
+		for _, item := range s.liveObjects() {
+			if internalObject(item.object) {
+				continue
+			}
+			if filter != nil && !s.classIsSubclass(s.classOf(item.value), filter) {
+				continue
+			}
+			total += memsizeOfValue(item.value)
+		}
+		return IntValue(total), nil
 	}}
 	module.classMethods["count_objects"] = &method{owner: module, name: "count_objects", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 1 {
@@ -146,4 +177,144 @@ func objectTypeName(object *Object) string {
 	default:
 		return "OBJECT"
 	}
+}
+
+var (
+	objectSpaceValueSize      = int64(unsafe.Sizeof(Value{}))
+	objectSpaceObjectSize     = int64(unsafe.Sizeof(Object{}))
+	objectSpaceClassSize      = int64(unsafe.Sizeof(Class{}))
+	objectSpaceHashEntrySize  = int64(unsafe.Sizeof(hashEntry{}))
+	objectSpaceRangeSize      = int64(unsafe.Sizeof(rangeData{}))
+	objectSpaceStringSize     = int64(unsafe.Sizeof(stringData{}))
+	objectSpaceArraySize      = int64(unsafe.Sizeof(arrayData{}))
+	objectSpaceHashSize       = int64(unsafe.Sizeof(hashData{}))
+	objectSpaceExceptionSize  = int64(unsafe.Sizeof(exceptionData{}))
+	objectSpaceBlockSize      = int64(unsafe.Sizeof(blockData{}))
+	objectSpaceFiberSize      = int64(unsafe.Sizeof(fiberData{}))
+	objectSpaceFrameSize      = int64(unsafe.Sizeof(callFrame{}))
+	objectSpaceComplexSize    = int64(unsafe.Sizeof(complexData{}))
+	objectSpaceRationalSize   = int64(unsafe.Sizeof(rationalData{}))
+	objectSpaceBigIntSize     = int64(unsafe.Sizeof(bigIntData{}))
+	objectSpaceRegexpSize     = int64(unsafe.Sizeof(regexpData{}))
+	objectSpaceMatchSize      = int64(unsafe.Sizeof(matchData{}))
+	objectSpaceSetSize        = int64(unsafe.Sizeof(setData{}))
+	objectSpaceStructSize     = int64(unsafe.Sizeof(structData{}))
+	objectSpaceTimeSize       = int64(unsafe.Sizeof(timeData{}))
+	objectSpaceIOSize         = int64(unsafe.Sizeof(ioData{}))
+	objectSpaceFileSize       = int64(unsafe.Sizeof(fileData{}))
+	objectSpaceRandomSize     = int64(unsafe.Sizeof(randomData{}))
+	objectSpaceLocationSize   = int64(unsafe.Sizeof(locationData{}))
+	objectSpaceBindingSize    = int64(unsafe.Sizeof(bindingData{}))
+	objectSpaceMethodSize     = int64(unsafe.Sizeof(methodObjectData{}))
+	objectSpaceEnumeratorSize = int64(unsafe.Sizeof(enumeratorData{}))
+	objectSpaceYielderSize    = int64(unsafe.Sizeof(yielderData{}))
+	objectSpaceGeneratorSize  = int64(unsafe.Sizeof(generatorData{}))
+	objectSpaceNativeSize     = int64(unsafe.Sizeof(nativeBlockData{}))
+	objectSpaceSignalSize     = int64(unsafe.Sizeof(signalData{}))
+)
+
+func memsizeOfValue(value Value) int64 {
+	switch value.Kind() {
+	case KindNil, KindFalse, KindTrue, KindInt, KindFloat, KindSymbol:
+		return 0
+	case KindBigInt, KindString, KindObject:
+		if value.obj == nil {
+			return 0
+		}
+		return memsizeOfObject(value.obj)
+	default:
+		return 0
+	}
+}
+
+func memsizeOfObject(object *Object) int64 {
+	if object == nil {
+		return 0
+	}
+	size := objectSpaceObjectSize
+	if len(object.ivars) > 0 {
+		size += int64(len(object.ivars))*objectSpaceValueSize + 48
+	}
+	switch data := object.data.(type) {
+	case *stringData:
+		size += objectSpaceStringSize + int64(len(data.raw)+cap(data.buffer))
+	case *arrayData:
+		size += objectSpaceArraySize + int64(cap(data.values))*objectSpaceValueSize
+	case *hashData:
+		size += memsizeOfHash(data)
+	case *rangeData:
+		size += objectSpaceRangeSize
+	case *exceptionData:
+		size += objectSpaceExceptionSize + int64(len(data.message))
+		for _, line := range data.backtrace {
+			size += int64(len(line))
+		}
+	case *complexData:
+		size += objectSpaceComplexSize
+	case *rationalData:
+		size += objectSpaceRationalSize
+		if data.rat != nil {
+			size += int64(data.rat.Num().BitLen()+data.rat.Denom().BitLen())/8 + 32
+		}
+	case *bigIntData:
+		size += objectSpaceBigIntSize
+		if data.value != nil {
+			size += int64(data.value.BitLen())/8 + 32
+		}
+	case *regexpData:
+		size += objectSpaceRegexpSize + int64(len(data.source))
+	case *matchData:
+		size += objectSpaceMatchSize + int64(len(data.groups)+len(data.names))*objectSpaceValueSize
+		size += int64(cap(data.indices))*8 + int64(len(data.input))
+	case *setData:
+		size += objectSpaceSetSize + memsizeOfHash(data.entries)
+	case *structData:
+		size += objectSpaceStructSize + int64(cap(data.values))*objectSpaceValueSize
+	case *timeData:
+		size += objectSpaceTimeSize
+	case *ioData:
+		size += objectSpaceIOSize + int64(len(data.name))
+	case *fileData:
+		size += objectSpaceFileSize + int64(len(data.path))
+	case *randomData:
+		size += objectSpaceRandomSize
+	case *locationData:
+		size += objectSpaceLocationSize + int64(len(data.path)+len(data.absolute)+len(data.label)+len(data.text))
+	case *bindingData:
+		size += objectSpaceBindingSize + int64(cap(data.args))*objectSpaceValueSize
+	case *methodObjectData:
+		size += objectSpaceMethodSize
+	case *enumeratorData:
+		size += objectSpaceEnumeratorSize + int64(cap(data.args))*objectSpaceValueSize
+	case *yielderData:
+		size += objectSpaceYielderSize
+	case *generatorData:
+		size += objectSpaceGeneratorSize
+	case *nativeBlockData:
+		size += objectSpaceNativeSize
+	case *signalData:
+		size += objectSpaceSignalSize
+	case *blockData:
+		size += objectSpaceBlockSize
+	case *fiberData:
+		size += objectSpaceFiberSize + int64(cap(data.vm.frames))*objectSpaceFrameSize
+		if !data.block.IsNil() {
+			size += objectSpaceValueSize
+		}
+	case *Class:
+		size += objectSpaceClassSize
+		size += int64(len(data.methods)+len(data.classMethods)) * objectSpaceValueSize
+	default:
+	}
+	return size
+}
+
+func memsizeOfHash(data *hashData) int64 {
+	if data == nil {
+		return 0
+	}
+	size := objectSpaceHashSize
+	size += int64(cap(data.entries)) * objectSpaceHashEntrySize
+	size += int64(cap(data.index)) * 4
+	return size
 }
