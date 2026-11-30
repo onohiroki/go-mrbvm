@@ -272,8 +272,10 @@ conformance corpus.
 
 Start with Go's garbage collector managing memory.
 
-- Keep an object registry for `ObjectSpace`, weak references, finalizers,
-  and sandbox accounting.
+- `ObjectSpace` walks VM roots and class/method graphs; it does not keep a
+  strong object registry.
+- Finalizers and `WeakMap` keys use Go weak pointers, with reachability
+  checks at `GC.start`.
 - Expose `GC.start`, `GC.disable`, `GC.enable`, and the ratio/limit setters
   as best-effort shims.
 - Document where behavior differs from mruby's C GC.
@@ -378,7 +380,7 @@ Required limits:
 - maximum active Fiber and Enumerator counts
 - maximum output size (stdout and stderr share one budget)
 - `MaxMemory`: live VM object size accounting checked at instruction boundaries
-- precise per-object memory accounting and `ObjectSpace` are planned
+- `ObjectSpace` and shallow per-object memory accounting are implemented
 
 Capability policy:
 
@@ -624,12 +626,13 @@ Caveats:
   whether to implement, vendor, or limit Regexp.
 - **Fibers**: goroutine-backed fibers are simple but expensive; a state
   machine is better but more work.
-- **GC**: Go GC handles memory, but `ObjectSpace`, finalizers, and hard
-  memory limits may need a VM-level registry or custom GC.
+- **GC**: Go GC handles memory. `ObjectSpace`, finalizers, and weak maps use
+  root walks and weak pointers; hard process-wide memory limits still need a
+  custom allocator or GC.
 - **Performance**: interface boxing and dynamic dispatch can be costly.
   Benchmark early and avoid premature NaN boxing.
-- **Sandbox memory limits**: Go's GC is global; per-VM accounting needs
-  careful design.
+- **Sandbox memory limits**: `MaxMemory` accounts for live VM object sizes;
+  Go runtime overhead and shared buffers are outside that budget.
 - **Encoding**: mruby strings are byte strings with encoding metadata.
 - **`eval`/`load`/`require`**: decide whether the VM embeds a runtime
   compiler or delegates to the host.
