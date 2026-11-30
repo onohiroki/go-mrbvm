@@ -122,6 +122,9 @@ coding assistance.
   bundled `File.read` / read-only `File.open` access, plus `.mrb` support in
   `require`
 - VM-7 benchmark tooling, register pooling, and a GC shim
+- `ObjectSpace` (`each_object`, `count_objects`, `memsize_of`,
+  `memsize_of_all`), finalizers, and `WeakMap` / `WeakKeyMap`
+- `GC.stat[:live]` reports live VM objects
 - `cmd/vmcompat` for differential runs against the reference mruby
 - `cmd/mrbtest` plus `testdata/official.txt` for official mruby tests
 
@@ -130,7 +133,7 @@ repository as the importable `conformance` package. Every case passes with
 bytecode from both `go-mrbc` and the official mruby 4.0.0 `mrbc`.
 
 The VM is tested against the official mruby 4.0.0 core and mrbgem suites.
-The current manifests cover **43 core files** and **36 mrbgem test files**.
+The current manifests cover **43 core files** and **38 mrbgem test files**.
 `mruby-eval` passes 45/48 in `eval.rb` (one C-helper skip, two stress cases
 not run) and 14/14 in `binding.rb`. Remaining Regexp exclusions are listed in
 the roadmap; they are constructs the pure-Go `regexp2` engine cannot express,
@@ -302,7 +305,7 @@ make bundle-bench
 
 The VM uses UTF-8 character indexing for `String` (`bytesize` and the byte APIs
 remain byte-based). The core manifest covers **43** official test files and the
-gem manifest (`testdata/official-gems.txt`) covers **36** mrbgem test files,
+gem manifest (`testdata/official-gems.txt`) covers **38** mrbgem test files,
 including Array/Hash/String/Enumerable extensions, Enumerator, Method,
 metaprogramming, Rational, Complex, Regexp/MatchData, Fiber, Set, Struct,
 Data, and eval/Binding.

@@ -9,6 +9,7 @@ func (s *State) installGCLibrary() {
 	class := s.GCClass
 	class.classMethods["start"] = &method{owner: class, name: "start", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		runtime.GC()
+		s.runFinalizers(ctx)
 		return Nil, nil
 	}}
 	class.classMethods["enable"] = &method{owner: class, name: "enable", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

@@ -69,6 +69,7 @@ func (s *State) installObjectSpaceLibrary() {
 		}
 		return IntValue(total), nil
 	}}
+	s.installFinalizerMethods()
 	module.classMethods["count_objects"] = &method{owner: module, name: "count_objects", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 1 {
 			return Nil, argumentCountError(s, len(args), "0..1")

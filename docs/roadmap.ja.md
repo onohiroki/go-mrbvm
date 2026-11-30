@@ -5,7 +5,7 @@
 [implementation-plan.ja.md](implementation-plan.ja.md)、設計は
 [architecture.md](architecture.md) を参照。
 
-最終更新: 2026-11-29
+最終更新: 2026-11-30
 
 ## 1. 現状
 
@@ -22,7 +22,7 @@
   - `Integer` / `Float` の演算子メソッド層、`send` / alias /
     リフレクション、再定義時の opcode フォールバック
   - 公式テスト **43 ファイル**が成功（`testdata/official.txt`）
-  - mrbgem テスト **20 スイート / 36 ファイル**が成功（`testdata/official-gems.txt`）
+  - mrbgem テスト **22 スイート / 38 ファイル**が成功（`testdata/official-gems.txt`）
   - 言語意味論 L0–L4 完了（Symbol/Proc/Array/Hash/String/Enumerable/
     Enumerator/Kernel/メタプログラミング/Method/Rational/Complex/
     Regexp/Fiber/eval 基盤）
@@ -210,7 +210,7 @@
   - `Value` のボクシング削減
   - `State` 初期化コスト
   - メソッド探索キャッシュ
-  - GC shim / `ObjectSpace`
+  - GC shim / `ObjectSpace`（ObjectSpace は完了）
   - 継続的なベンチマーク CI
 
 詳細は [benchmarks.ja.md](benchmarks.ja.md) を参照。
@@ -401,17 +401,17 @@ conformance は 53 ケースに拡大（`go-mrbc` の `conformance` パッケー
 | スイート | OK / Total | 備考 |
 | --- | ---: | --- |
 | `mruby-proc-ext` | 10 / 14 | 残り 4 件は C ヘルパ依存 |
-| `mruby-enum-ext` | 44 / 44 | ObjectSpace テストは skip |
+| `mruby-enum-ext` | 44 / 44 | 全通過 |
 | `mruby-enumerator` | 52 / 52 | 全通過 |
-| `mruby-method` | 39 / 40 | ObjectSpace テスト 1 件 skip |
+| `mruby-method` | 40 / 40 | 全通過 |
 | `mruby-rational` | 150 / 150 | Complex 連携を含む |
 | `mruby-complex` | 82 / 82 | Math 連携を含む |
-| `mruby-set/set.rb` | 49 / 50 | ObjectSpace 1 件 skip |
-| `mruby-struct/struct.rb` | 47 / 50 | ObjectSpace 3 件 skip |
-| `mruby-data/data.rb` | 19 / 21 | ObjectSpace 2 件 skip |
+| `mruby-set/set.rb` | 50 / 50 | 全通過 |
+| `mruby-struct/struct.rb` | 50 / 50 | 全通過 |
+| `mruby-data/data.rb` | 21 / 21 | 全通過 |
 | `mruby-regexp/regexp.rb` | 45 / 45 | 全通過 |
 | `mruby-regexp/string_regexp.rb` | 73 / 74 | C engine の step/stack limit 1 件 skip |
-| `mruby-regexp/string_index.rb` | 40 / 43 | 上記 1 件 + ObjectSpace 2 件 skip |
+| `mruby-regexp/string_index.rb` | 42 / 43 | 上記 1 件 skip |
 | `mruby-regexp/symbol_regexp.rb` | 11 / 11 | 全通過 |
 | `mruby-regexp/match_data.rb` | 55 / 55 | 全通過 |
 | `mruby-regexp/capture_slots.rb` | 5 / 5 | 全通過 |
@@ -447,7 +447,7 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   可視性の伝播、名前・pool の長さ上限、`_1` の扱い、binding をまたぐ
   eval ローカルと proc の共有まで対応した。定数キャッシュの C テスト
   ヘルパだけを skip する。
-- GC 内部・`ObjectSpace`・C テストヘルパに依存するテストは引き続き除外。
+- GC 内部・C テストヘルパに依存するテストは引き続き除外。
 - VM-7 の性能・GC 作業は継続。
 
 ### 4.17 バンドル / gomrbpack（2026-11-28）
@@ -466,7 +466,6 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   - `make bundle-smoke` / `make bundle-bench`、CI と夜間 artifact
   - `docs/bundling.md` / `docs/bundling.ja.md`、v0.1.3 / v0.1.4 リリースノート
 - 残り
-  - `ObjectSpace` / finalizer（VM-7 側）
   - バンドルサイズの更なる削減（既定 strip で 6.1 MiB）
   - `File.open` の書き込み・更新モードはホスト FS のまま
 
@@ -480,6 +479,39 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
 - `Options.Deterministic` で既定乱数シードを固定
 - 公式 `mruby-random/test/random.rb` が 17/17 で成功し、
   `testdata/official-gems.txt` に追加
+
+### 4.19 ObjectSpace / メモリ会計（2026-11-30）
+
+- ルート走査による live object walker（レジストリなし）
+  - globals / constants / TopSelf / frames / environments / fibers /
+    classes / method bodies を走査
+  - 名前付きローカルと引数のみを root とし、式の一時レジスタは含めない
+- `ObjectSpace.each_object` / `count_objects`
+  - `:TOTAL` / `:FREE` と型別カウント
+  - 既存 Hash をクリアして再利用
+- `ObjectSpace.memsize_of` / `memsize_of_all`
+  - 即値は 0、String / Array / Hash / Class / Fiber / Proc などの
+    shallow size
+- `GC.stat[:live]` を live object 数に接続
+- `ObjectSpace.define_finalizer` / `undefine_finalizer`
+  - `weak.Pointer` と live set で回収を判定
+  - raising finalizer が他を止めない、finalizer 内の再登録に対応
+- `ObjectSpace::WeakMap` / `WeakKeyMap`
+  - WeakMap は key/value を弱参照、WeakKeyMap は key のみ弱参照
+  - identity / `hash`+`eql?`、delete ブロック、inspect、dup、frozen に対応
+- ObjectSpace 追加で露出した既存バグも修正
+  - Array の集合演算を `hash` / `eql?` ベースに
+  - singleton / unbound method の inspect
+  - Struct keyword_init の Hash 引数と未知キーの `to_s`
+  - `String#start_with?` の `__start_with?` ディスパッチ
+- 公式 `mruby-objectspace-finalizer/test/finalizer.rb` 6/6、
+  `mruby-objectspace-weakmap/test/weakmap.rb` 13/13 が成功
+- 制限
+  - `each_object` は到達可能オブジェクトのみ（未回収ゴミは含まない）
+  - `memsize_of` は shallow size。共有バッファは二重計上し得る
+  - `MaxMemory` は引き続き coarse な Go heap 予算
+  - `mruby-objectspace/test/objectspace.rb` と `mruby-os-memsize` は
+    C テストヘルパ依存のため manifest 外
 
 ## 5. 品質ゲート
 
@@ -515,7 +547,7 @@ go run ./cmd/mrbtest -manifest testdata/official-gems.txt
 ## 7. マイルストーン目安
 
 - **VM-4a**: `t/array.rb` 完了（2026-11-22）、conformance 38
-- **VM-4b**: 公式テスト 43 ファイル、mrbgem 36 ファイル（達成）
+- **VM-4b**: 公式テスト 43 ファイル、mrbgem 38 ファイル（達成）
 - **VM-4c**: backtrace / reflection / exception 系テスト（達成、高度な cause 連鎖は継続）
 - **VM-5**: ホスト API とサンドボックス（達成）
 - **VM-6**: `gomirb` / Time / JSON / IO / Regexp / Fiber / 履歴・補完 / 言語意味論 L0–L4 完了、デバッガと残りの gem suite が残り

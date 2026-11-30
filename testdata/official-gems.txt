@@ -35,3 +35,5 @@ mruby-eval/test/eval.rb
 mruby-eval/test/binding.rb
 mruby-string-ext/test/range.rb
 mruby-random/test/random.rb
+mruby-objectspace-finalizer/test/finalizer.rb
+mruby-objectspace-weakmap/test/weakmap.rb

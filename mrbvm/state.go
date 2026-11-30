@@ -237,6 +237,8 @@ type State struct {
 	objectIDsMu   sync.Mutex
 	objectIDs     map[*Object]int64
 	nextObjectID  int64
+	finalizers    map[int64]*finalizerEntry
+	finalizing    bool
 }
 
 // New creates a VM state with the minimal core needed to execute VM-0
@@ -289,6 +291,7 @@ func New(opts Options) *State {
 		deterministic:   opts.Deterministic,
 		clock:           opts.Clock,
 		objectIDs:       make(map[*Object]int64),
+		finalizers:      make(map[int64]*finalizerEntry),
 	}
 	if s.maxDepth == 0 {
 		s.maxDepth = 200
@@ -1257,6 +1260,7 @@ func New(opts Options) *State {
 	s.installJSONModule()
 	s.installGCLibrary()
 	s.installObjectSpaceLibrary()
+	s.installWeakMapLibrary()
 	s.installRandomLibrary()
 	s.installIOLibrary()
 	s.installFileLibrary()
