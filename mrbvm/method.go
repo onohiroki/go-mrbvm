@@ -487,9 +487,17 @@ func (s *State) methodInspectMethod(ctx context.Context, self Value, args []Valu
 	owner := ""
 	if data.owner != nil {
 		if prefix == "UnboundMethod" && data.owner.isSingleton {
-			owner = s.classValue(data.owner).Inspect()
+			value, err := s.call(ctx, s.classValue(data.owner), "inspect", nil, Nil, Nil)
+			if err != nil {
+				return Nil, err
+			}
+			owner = value.ToS()
 		} else if data.owner.singletonOf != nil {
-			owner = s.classValue(data.owner.singletonOf).Inspect()
+			value, err := s.call(ctx, s.classValue(data.owner.singletonOf), "inspect", nil, Nil, Nil)
+			if err != nil {
+				return Nil, err
+			}
+			owner = value.ToS()
 		} else if data.owner.singletonOwner.obj != nil {
 			// A singleton method on an ordinary object displays the receiver
 			// through its to_s, matching Method#inspect.

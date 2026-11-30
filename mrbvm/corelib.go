@@ -135,9 +135,59 @@ func (s *State) installArrayLibrary() {
 		return IntValue(hashValue(self, map[*Object]bool{})), nil
 	})
 	class.define("<=>", s.arrayCompareMethod)
-	class.define("inspect", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.define("inspect", s.arrayInspectMethod)
+	class.define("to_s", s.arrayInspectMethod)
+}
+
+func (s *State) arrayInspectMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	return s.arrayInspectValue(ctx, self, make(map[*Object]bool))
+}
+
+func (s *State) arrayInspectValue(ctx context.Context, self Value, seen map[*Object]bool) (Value, error) {
+	data, ok := arrayDataOf(self)
+	if !ok {
 		return StringValue(self.Inspect()), nil
-	})
+	}
+	if self.obj != nil {
+		if seen[self.obj] {
+			return StringValue("[...]"), nil
+		}
+		seen[self.obj] = true
+		defer delete(seen, self.obj)
+	}
+	parts := make([]string, len(data.values))
+	for i, item := range data.values {
+		text, err := s.inspectPart(ctx, item, seen)
+		if err != nil {
+			return Nil, err
+		}
+		parts[i] = text
+	}
+	return StringValue("[" + strings.Join(parts, ", ") + "]"), nil
+}
+
+func (s *State) inspectPart(ctx context.Context, value Value, seen map[*Object]bool) (string, error) {
+	if value.obj != nil {
+		switch value.obj.data.(type) {
+		case *arrayData:
+			inspected, err := s.arrayInspectValue(ctx, value, seen)
+			if err != nil {
+				return "", err
+			}
+			return inspected.String(), nil
+		case *hashData:
+			inspected, err := s.hashInspectValue(ctx, value, seen)
+			if err != nil {
+				return "", err
+			}
+			return inspected.String(), nil
+		}
+	}
+	result, err := s.call(ctx, value, "inspect", nil, Nil, Nil)
+	if err != nil {
+		return "", err
+	}
+	return result.ToS(), nil
 }
 
 func (s *State) installHashLibrary() {
@@ -898,6 +948,12 @@ func (s *State) installObjectLibrary() {
 	s.SymbolClass.define("to_sym", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return self, nil
 	})
+	s.SymbolClass.define("to_s", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return StringValue(self.String()), nil
+	})
+	s.SymbolClass.define("inspect", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return StringValue(":" + self.String()), nil
+	})
 	s.SymbolClass.define("to_proc", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		name := self.String()
 		return nativeBlockValue(s.ProcClass, func(ctx context.Context, args []Value) (Value, error) {
@@ -984,12 +1040,43 @@ func (s *State) installRangeLibrary() {
 		return IntValue(hashValue(self, map[*Object]bool{})), nil
 	})
 	class.define("<=>", s.arrayCompareMethod)
-	class.define("inspect", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		return StringValue(formatRange(self, true)), nil
-	})
+	class.define("inspect", s.rangeInspectMethod)
 	class.define("initialize", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "'initialize' called twice")}
 	})
+}
+
+func (s *State) rangeInspectMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	data, ok := rangeDataOf(self)
+	if !ok {
+		return StringValue(self.Inspect()), nil
+	}
+	seen := make(map[*Object]bool)
+	if self.obj != nil {
+		seen[self.obj] = true
+		defer delete(seen, self.obj)
+	}
+	low := ""
+	if !data.low.IsNil() {
+		text, err := s.inspectPart(ctx, data.low, seen)
+		if err != nil {
+			return Nil, err
+		}
+		low = text
+	}
+	high := ""
+	if !data.high.IsNil() {
+		text, err := s.inspectPart(ctx, data.high, seen)
+		if err != nil {
+			return Nil, err
+		}
+		high = text
+	}
+	op := ".."
+	if data.exclusive {
+		op = "..."
+	}
+	return StringValue(low + op + high), nil
 }
 
 func formatRange(self Value, inspect bool) string {
@@ -3576,13 +3663,17 @@ func (s *State) objectInspectMethod(ctx context.Context, self Value, args []Valu
 			names = append(names, name)
 		}
 	}
-	className := s.classOf(self).name
+	className := ""
+	if self.obj.class != nil {
+		className = self.obj.class.name
+	}
 	if className == "" {
 		className = "Object"
 	}
 	text := "#<" + className
 	if len(names) > 0 {
 		sort.Strings(names)
+		parts := make([]string, 0, len(names))
 		for _, name := range names {
 			value, ok := self.obj.ivars[name]
 			if !ok {
@@ -3592,7 +3683,10 @@ func (s *State) objectInspectMethod(ctx context.Context, self Value, args []Valu
 			if err != nil {
 				return Nil, err
 			}
-			text += " " + name + "=" + rendered.ToS()
+			parts = append(parts, name+"="+rendered.ToS())
+		}
+		if len(parts) > 0 {
+			text += ": " + strings.Join(parts, ", ")
 		}
 	}
 	return StringValue(text + ">"), nil

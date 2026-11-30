@@ -429,14 +429,22 @@ func New(opts Options) *State {
 		if !ok {
 			return StringValue(self.ToS()), nil
 		}
-		return StringValue(classDisplayName(class)), nil
+		text, err := s.classDisplayValue(ctx, class)
+		if err != nil {
+			return Nil, err
+		}
+		return StringValue(text), nil
 	})
 	s.ModuleClass.define("inspect", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		class, ok := s.asClass(self)
 		if !ok {
 			return StringValue(self.Inspect()), nil
 		}
-		return StringValue(classDisplayName(class)), nil
+		text, err := s.classDisplayValue(ctx, class)
+		if err != nil {
+			return Nil, err
+		}
+		return StringValue(text), nil
 	})
 	s.ModuleClass.define("autoload", s.moduleAutoloadMethod)
 	s.ModuleClass.define("autoload?", s.moduleAutoloadQueryMethod)
@@ -1977,32 +1985,46 @@ func (s *State) classConstGetMethod(ctx context.Context, self Value, args []Valu
 		}
 	}
 	if !found {
-		path := args[0].String()
-		if index := strings.Index(path, "::"); index > 0 {
-			first := path[:index]
-			rest := path[index+2:]
-			if hook, hookFound := class.lookupClassMethod("const_missing"); hookFound {
-				missing, err := s.invoke(ctx, hook, self, []Value{SymbolValue(first)}, Nil, Nil)
-				if err != nil {
-					return Nil, err
+		return s.constGetMissingPath(ctx, class, args[0].String(), inherit)
+	}
+	return value, nil
+}
+
+func (s *State) constGetMissingPath(ctx context.Context, class *Class, path string, inherit bool) (Value, error) {
+	segments := strings.Split(path, "::")
+	current := class
+	var value Value
+	for index, segment := range segments {
+		if !validConstSegment(segment) {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "wrong constant name "+path)}
+		}
+		foundValue, found, err := s.constLookupPath(ctx, current, segment, inherit || index > 0, true)
+		if err != nil {
+			return Nil, err
+		}
+		if !found {
+			hook, ok := current.lookupClassMethod("const_missing")
+			if !ok {
+				prefix := ""
+				if index > 0 {
+					prefix = strings.Join(segments[:index], "::") + "::"
 				}
-				next, ok := s.asClass(missing)
-				if !ok {
-					return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, missing.Inspect()+" is not a class/module")}
-				}
-				value, found, err = s.constLookupPath(ctx, next, rest, true, true)
-				if err != nil {
-					return Nil, err
-				}
-				if found {
-					return value, nil
-				}
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "uninitialized constant "+prefix+segment)}
 			}
+			missing, err := s.invoke(ctx, hook, s.classValue(current), []Value{SymbolValue(segment)}, Nil, Nil)
+			if err != nil {
+				return Nil, err
+			}
+			foundValue = missing
 		}
-		if hook, hookFound := class.lookupClassMethod("const_missing"); hookFound {
-			return s.invoke(ctx, hook, self, []Value{SymbolValue(path)}, Nil, Nil)
+		value = foundValue
+		if index < len(segments)-1 {
+			next, ok := s.asClass(value)
+			if !ok {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, value.Inspect()+" is not a class/module")}
+			}
+			current = next
 		}
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "uninitialized constant "+path)}
 	}
 	return value, nil
 }
@@ -2375,6 +2397,33 @@ func (s *State) classSuperclassMethod(ctx context.Context, self Value, args []Va
 		return Nil, nil
 	}
 	return s.classValue(class.super), nil
+}
+
+func (s *State) classDisplayValue(ctx context.Context, class *Class) (string, error) {
+	if class == nil {
+		return "", nil
+	}
+	if class.isSingleton || class.singletonOf != nil || class.singletonOwner.obj != nil {
+		owner := ""
+		var attached Value
+		switch {
+		case class.singletonOwner.obj != nil:
+			attached = class.singletonOwner
+		case class.singletonOf != nil:
+			attached = s.classValue(class.singletonOf)
+		}
+		if attached.obj != nil {
+			value, err := s.call(ctx, attached, "inspect", nil, Nil, Nil)
+			if err != nil {
+				return "", err
+			}
+			owner = value.ToS()
+		}
+		if owner != "" {
+			return "#<Class:" + owner + ">", nil
+		}
+	}
+	return classDisplayName(class), nil
 }
 
 func classDisplayName(class *Class) string {
@@ -2990,23 +3039,12 @@ func (s *State) hashDeconstructKeysMethod(ctx context.Context, self Value, args 
 	if args[0].Kind() != KindObject || args[0].obj == nil {
 		return Nil, fmt.Errorf("mrbvm: deconstruct_keys expects an array or nil")
 	}
-	keys, ok := args[0].obj.data.(*arrayData)
-	if !ok {
+	if _, ok := args[0].obj.data.(*arrayData); !ok {
 		return Nil, fmt.Errorf("mrbvm: deconstruct_keys expects an array or nil")
 	}
-	data, ok := hashDataOf(self)
-	if !ok {
-		return HashValue(nil), nil
-	}
-	result := make([]hashEntry, 0, len(keys.values))
-	for _, key := range keys.values {
-		if index, found, err := s.hashLookupKey(ctx, data, key); err != nil {
-			return Nil, err
-		} else if found {
-			result = append(result, data.entries[index])
-		}
-	}
-	return HashValue(result), nil
+	// mruby returns the whole hash; pattern matching filters the requested
+	// keys through __pat_values and computes **rest from the same hash.
+	return HashValue(append([]hashEntry(nil), entries...)), nil
 }
 
 func (s *State) hashPatValuesMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
