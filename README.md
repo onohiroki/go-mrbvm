@@ -144,6 +144,7 @@ Design and plan:
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md) — v0.2.0 ObjectSpace, finalizers, and weak maps
 - [docs/release-notes/v0.1.6.md](docs/release-notes/v0.1.6.md) — v0.1.6 Random.bytes limit fix
 - [docs/release-notes/v0.1.5.md](docs/release-notes/v0.1.5.md) — v0.1.5 Random and shuffle notes
 - [docs/release-notes/v0.1.4.md](docs/release-notes/v0.1.4.md) — v0.1.4 bundle file I/O and size notes
@@ -216,12 +217,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.1.6 release is available from the Go module proxy:
+The v0.2.0 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.1.6
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.1.6
-go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.1.6
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.2.0
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.2.0
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.2.0
 ```
 
 Or build all commands from a checkout:
