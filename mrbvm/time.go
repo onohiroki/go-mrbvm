@@ -27,6 +27,82 @@ func (s *State) installTimeClass() {
 		}
 		return s.newTimeValue(time.Unix(args[0].Int(), 0)), nil
 	}}
+	timeFromArgs := func(args []Value, loc *time.Location) (Value, error) {
+		if len(args) < 1 || len(args) > 7 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		toInt := func(v Value) (int, error) {
+			if v.Kind() == KindInt {
+				return int(v.Int()), nil
+			}
+			if v.Kind() == KindBigInt {
+				bi, _ := v.BigInt()
+				if bi.IsInt64() {
+					return int(bi.Int64()), nil
+				}
+			}
+			if v.Kind() == KindFloat {
+				return int(v.Float()), nil
+			}
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+		}
+		year, err := toInt(args[0])
+		if err != nil {
+			return Nil, err
+		}
+		mon := 1
+		day := 1
+		hour, min, sec, usec := 0, 0, 0, 0
+		if len(args) > 1 {
+			mon, err = toInt(args[1])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		if len(args) > 2 {
+			day, err = toInt(args[2])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		if len(args) > 3 {
+			hour, err = toInt(args[3])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		if len(args) > 4 {
+			min, err = toInt(args[4])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		if len(args) > 5 {
+			sec, err = toInt(args[5])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		if len(args) > 6 {
+			usec, err = toInt(args[6])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		return s.newTimeValue(time.Date(year, time.Month(mon), day, hour, min, sec, usec*1000, loc)), nil
+	}
+	class.classMethods["gm"] = &method{owner: class, name: "gm", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return timeFromArgs(args, time.UTC)
+	}}
+	class.classMethods["utc"] = &method{owner: class, name: "utc", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return timeFromArgs(args, time.UTC)
+	}}
+	class.classMethods["local"] = &method{owner: class, name: "local", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return timeFromArgs(args, time.Local)
+	}}
+	class.classMethods["mktime"] = &method{owner: class, name: "mktime", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return timeFromArgs(args, time.Local)
+	}}
 
 	class.define("to_i", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if data, ok := timeOf(self); ok {
@@ -71,10 +147,16 @@ func (s *State) installTimeClass() {
 	})
 	class.define("strftime", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := timeOf(self)
-		if !ok || len(args) != 1 {
+		if !ok {
 			return Nil, nil
 		}
-		return StringValue(strftime(data.value, args[0].ToS())), nil
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, fmt.Sprintf("wrong number of arguments (given %d, expected 1)", len(args)))}
+		}
+		if args[0].Kind() != KindString {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion of "+s.classOf(args[0]).name+" into String")}
+		}
+		return StringValue(strftime(data.value, args[0].String())), nil
 	})
 	class.define("+", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := timeOf(self)
@@ -192,6 +274,8 @@ func strftime(value time.Time, format string) string {
 			} else {
 				builder.WriteString("PM")
 			}
+		case 'w':
+			builder.WriteString(fmt.Sprintf("%d", int(value.Weekday())))
 		case '%':
 			builder.WriteByte('%')
 		default:

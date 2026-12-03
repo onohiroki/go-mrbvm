@@ -38,3 +38,6 @@ mruby-random/test/random.rb
 mruby-objectspace-finalizer/test/finalizer.rb
 mruby-objectspace-weakmap/test/weakmap.rb
 mruby-objectspace/test/objectspace.rb
+mruby-sprintf/test/sprintf.rb
+mruby-strftime/test/strftime.rb
+mruby-pack/test/pack.rb

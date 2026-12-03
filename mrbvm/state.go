@@ -4995,7 +4995,7 @@ func (s *State) objectCloneMethod(ctx context.Context, self Value, args []Value,
 
 func (s *State) installKernelModuleFunctions() {
 	names := []string{"raise", "fail", "block_given?", "iterator?", "loop", "proc", "lambda",
-		"Integer", "Float", "String", "Array", "Hash", "rand", "srand", "__method__", "__callee__"}
+		"Integer", "Float", "String", "Array", "Hash", "rand", "srand", "__method__", "__callee__", "sprintf", "format"}
 	for _, name := range names {
 		if m, ok := s.ObjectClass.methods[name]; ok {
 			s.KernelClass.classMethods[name] = m

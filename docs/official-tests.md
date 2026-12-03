@@ -33,8 +33,7 @@ The missing mrbgem files fall into these groups:
   `mruby-sleep`.
 - **C test helpers / GC internals**: `mruby-os-memsize` (`__memsize_*`
   helpers), `mruby-test-inline-struct`, `mruby-warning`.
-- **Encoding / formatting**: `mruby-encoding*`, `mruby-sprintf`,
-  `mruby-strftime`, `mruby-pack`.
+- **Encoding**: `mruby-encoding*`, `mruby-encoding-transcode`.
 - **Remaining Regexp cases**: several `mruby-regexp` files use constructs the
   pure-Go `regexp2` engine cannot express (subroutine calls, some lookaround
   combinations, absent repeaters). These should stay documented exclusions

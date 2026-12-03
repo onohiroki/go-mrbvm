@@ -21,6 +21,7 @@ func (s *State) installAdvancedCoreLibrary() {
 	s.installAdvancedIntegerLibrary()
 	s.installFloatLibrary()
 	s.installEnumerableExtensionLibrary()
+	s.installPackLibrary()
 }
 
 func (s *State) installAdvancedArrayLibrary() {
@@ -1730,8 +1731,11 @@ func (s *State) stringFormatMethod(ctx context.Context, self Value, args []Value
 			values = data.values
 		}
 	}
-	formatted, err := formatString(self.String(), values)
+	formatted, err := s.formatString(ctx, self.String(), values)
 	if err != nil {
+		if _, ok := err.(*unwindSignal); ok {
+			return Nil, err
+		}
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, err.Error())}
 	}
 	if err := s.checkStringSize(len(formatted)); err != nil {
@@ -1740,7 +1744,29 @@ func (s *State) stringFormatMethod(ctx context.Context, self Value, args []Value
 	return StringValue(formatted), nil
 }
 
-func formatString(format string, args []Value) (string, error) {
+func (s *State) kernelSprintfMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	if len(args) < 1 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments (given 0, expected 1+)")}
+	}
+	if args[0].Kind() != KindString {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion of "+s.classOf(args[0]).name+" into String")}
+	}
+	format := args[0].String()
+	values := args[1:]
+	formatted, err := s.formatString(ctx, format, values)
+	if err != nil {
+		if _, ok := err.(*unwindSignal); ok {
+			return Nil, err
+		}
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, err.Error())}
+	}
+	if err := s.checkStringSize(len(formatted)); err != nil {
+		return Nil, err
+	}
+	return StringValue(formatted), nil
+}
+
+func (s *State) formatString(ctx context.Context, format string, args []Value) (string, error) {
 	var builder strings.Builder
 	argIndex := 0
 	for i := 0; i < len(format); {
@@ -1793,18 +1819,83 @@ func formatString(format string, args []Value) (string, error) {
 			i++
 		}
 		width := 0
-		for i < len(format) && format[i] >= '0' && format[i] <= '9' {
-			width = width*10 + int(format[i]-'0')
+		widthSet := false
+		if i < len(format) && format[i] == '*' {
+			j := i + 1
+			for j < len(format) && format[j] >= '0' && format[j] <= '9' {
+				j++
+			}
+			if j < len(format) && format[j] == '$' {
+				return "", fmt.Errorf("malformed format string - positional star")
+			}
 			i++
+			if argIndex >= len(args) {
+				return "", fmt.Errorf("too few arguments")
+			}
+			wv := args[argIndex]
+			argIndex++
+			if wv.Kind() != KindInt {
+				return "", fmt.Errorf("width given as %s, which is not an Integer", s.classOf(wv).name)
+			}
+			w := wv.Int()
+			if w > math.MaxInt32 || w < math.MinInt32 {
+				return "", fmt.Errorf("width too big")
+			}
+			if w < 0 {
+				flags += "-"
+				w = -w
+			}
+			width = int(w)
+			widthSet = true
+		} else {
+			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+				width = width*10 + int(format[i]-'0')
+				widthSet = true
+				i++
+			}
 		}
 		precision := -1
 		if i < len(format) && format[i] == '.' {
 			i++
 			precision = 0
-			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
-				precision = precision*10 + int(format[i]-'0')
+			if i < len(format) && format[i] == '*' {
+				j := i + 1
+				for j < len(format) && format[j] >= '0' && format[j] <= '9' {
+					j++
+				}
+				if j < len(format) && format[j] == '$' {
+					return "", fmt.Errorf("malformed format string - positional star")
+				}
 				i++
+				if argIndex >= len(args) {
+					return "", fmt.Errorf("too few arguments")
+				}
+				pv := args[argIndex]
+				argIndex++
+				if pv.Kind() != KindInt {
+					return "", fmt.Errorf("precision given as %s, which is not an Integer", s.classOf(pv).name)
+				}
+				p := pv.Int()
+				if p > math.MaxInt32 || p < math.MinInt32 {
+					return "", fmt.Errorf("precision too big")
+				}
+				if p < 0 {
+					precision = -1
+				} else {
+					precision = int(p)
+				}
+			} else {
+				for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+					precision = precision*10 + int(format[i]-'0')
+					i++
+				}
 			}
+		}
+		if widthSet && (width > 1<<30) {
+			return "", fmt.Errorf("width too big")
+		}
+		if precision > 1<<30 {
+			return "", fmt.Errorf("precision too big")
 		}
 		if i >= len(format) {
 			return "", fmt.Errorf("malformed format string")
@@ -1838,18 +1929,40 @@ func formatString(format string, args []Value) (string, error) {
 				base = 2
 				upper = specifier == 'B'
 			}
-			sign, digits, err := formatIntegerValue(value, base, upper, precision)
-			if err != nil {
-				return "", err
+			// extract integer
+			var integer *big.Int
+			switch value.Kind() {
+			case KindInt:
+				integer = big.NewInt(value.Int())
+			case KindBigInt:
+				integer, _ = value.BigInt()
+				integer = new(big.Int).Set(integer)
+			case KindFloat:
+				f := value.Float()
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					return "", fmt.Errorf("%s out of range", formatFloat(f))
+				}
+				integer, _ = new(big.Float).SetFloat64(f).Int(nil)
+			default:
+				return "", fmt.Errorf("can't convert %s into Integer", value.Inspect())
 			}
-			if sign == "" {
-				switch {
-				case strings.Contains(flags, "+"):
-					sign = "+"
-				case strings.Contains(flags, " "):
-					sign = " "
+
+			signed := base == 10 || strings.Contains(flags, "+") || strings.Contains(flags, " ")
+			negative := integer.Sign() < 0
+			dots := !signed && negative
+
+			sc := ""
+			if signed {
+				if negative {
+					sc = "-"
+					integer = new(big.Int).Neg(integer)
+				} else if strings.Contains(flags, "+") {
+					sc = "+"
+				} else if strings.Contains(flags, " ") {
+					sc = " "
 				}
 			}
+
 			prefix := ""
 			if strings.Contains(flags, "#") {
 				switch specifier {
@@ -1858,14 +1971,138 @@ func formatString(format string, args []Value) (string, error) {
 				case 'X':
 					prefix = "0X"
 				case 'o':
-					if !strings.HasPrefix(digits, "0") {
-						prefix = "0"
-					}
+					prefix = "0"
 				case 'b':
 					prefix = "0b"
+				case 'B':
+					prefix = "0B"
 				}
 			}
-			text = padNumeric(sign, prefix, digits, width, flags)
+
+			var digits string
+			fc := byte('0')
+			if dots {
+				// two's complement: -v-1 in base, then invert each digit
+				absMinus1 := new(big.Int).Neg(integer)
+				absMinus1.Sub(absMinus1, big.NewInt(1))
+				raw := absMinus1.Text(base)
+				buf := make([]byte, len(raw))
+				for i := 0; i < len(raw); i++ {
+					ch := raw[i]
+					var val int
+					if ch >= '0' && ch <= '9' {
+						val = int(ch - '0')
+					} else {
+						val = int(ch-'a') + 10
+					}
+					inv := (base - 1) - val
+					if inv < 10 {
+						buf[i] = byte('0' + inv)
+					} else {
+						if upper {
+							buf[i] = byte('A' + inv - 10)
+						} else {
+							buf[i] = byte('a' + inv - 10)
+						}
+					}
+				}
+				digits = string(buf)
+				switch base {
+				case 16:
+					if upper {
+						fc = 'F'
+					} else {
+						fc = 'f'
+					}
+				case 8:
+					fc = '7'
+				case 2:
+					fc = '1'
+				}
+				// strip leading fc
+				for len(digits) > 0 && digits[0] == fc {
+					digits = digits[1:]
+				}
+			} else {
+				digits = integer.Text(base)
+				if upper {
+					digits = strings.ToUpper(digits)
+				}
+			}
+
+			prec := precision
+			w := width
+			if dots {
+				prec -= 3
+				w -= 3
+			}
+
+			// octal prefix adjustment
+			if base == 8 && strings.Contains(flags, "#") {
+				if dots {
+					prefix = ""
+				} else if len(digits) == 1 && digits[0] == '0' {
+					if precision == 0 {
+						digits = ""
+					}
+					prefix = ""
+				} else if precision >= 0 && precision > len(digits) {
+					prefix = ""
+				}
+			} else if !dots && strings.Contains(flags, "#") && len(digits) == 1 && digits[0] == '0' && (base == 2 || base == 16) {
+				// #b/#x don't add prefix for zero in mruby? Check: 0 => "0", not "0x0"
+				prefix = ""
+			}
+
+			if prefix != "" {
+				w -= len(prefix)
+			}
+			if sc != "" {
+				w -= len(sc)
+			}
+
+			if strings.Contains(flags, "0") && !strings.Contains(flags, "-") && precision < 0 {
+				prec = w
+				w = 0
+			} else {
+				if prec < len(digits) {
+					if !dots && prefix == "" && prec == 0 && len(digits) == 1 && digits[0] == '0' {
+						digits = ""
+					}
+					if prec < len(digits) {
+						prec = len(digits)
+					}
+				}
+				w -= prec
+			}
+
+			var b strings.Builder
+			if !strings.Contains(flags, "-") && w > 0 {
+				b.WriteString(strings.Repeat(" ", w))
+				w = 0
+			}
+			if sc != "" {
+				b.WriteString(sc)
+			}
+			if prefix != "" {
+				b.WriteString(prefix)
+			}
+			if dots {
+				b.WriteString("..")
+				b.WriteByte(fc)
+			}
+			if prec > len(digits) {
+				if dots {
+					b.WriteString(strings.Repeat(string(fc), prec-len(digits)))
+				} else {
+					b.WriteString(strings.Repeat("0", prec-len(digits)))
+				}
+			}
+			b.WriteString(digits)
+			if w > 0 {
+				b.WriteString(strings.Repeat(" ", w))
+			}
+			text = b.String()
 		case 'f', 'e', 'E', 'g', 'G':
 			var err error
 			text, err = formatFloatValue(value, specifier, precision, width, flags)
@@ -1876,7 +2113,21 @@ func formatString(format string, args []Value) (string, error) {
 			var char string
 			switch value.Kind() {
 			case KindInt:
-				char = string(rune(value.Int()))
+				n := value.Int()
+				if n < 0 || n > 0x10FFFF {
+					return "", fmt.Errorf("invalid character")
+				}
+				if n >= 0xD800 && n <= 0xDFFF {
+					// UTF-16 surrogate: emit raw 3-byte UTF-8-style surrogate bytes
+					b0 := byte(0xE0 | ((n >> 12) & 0x0F))
+					b1 := byte(0x80 | ((n >> 6) & 0x3F))
+					b2 := byte(0x80 | (n & 0x3F))
+					char = string([]byte{b0, b1, b2})
+				} else {
+					char = string(rune(n))
+				}
+			case KindBigInt:
+				return "", fmt.Errorf("%%c requires a character")
 			case KindString:
 				runes := []rune(value.String())
 				if len(runes) != 1 {
@@ -1888,7 +2139,22 @@ func formatString(format string, args []Value) (string, error) {
 			}
 			text = padText(char, width, flags)
 		case 's':
-			valueText := value.ToS()
+			strVal, err := s.call(ctx, value, "to_s", nil, Nil, Nil)
+			if err != nil {
+				return "", err
+			}
+			valueText := strVal.String()
+			if strVal.Kind() != KindString {
+				if strVal.obj != nil {
+					if sd, ok := strVal.obj.data.(*stringData); ok {
+						valueText = sd.str()
+					} else {
+						valueText = strVal.ToS()
+					}
+				} else {
+					valueText = strVal.ToS()
+				}
+			}
 			if precision >= 0 {
 				runes := []rune(valueText)
 				if len(runes) > precision {
@@ -1897,7 +2163,22 @@ func formatString(format string, args []Value) (string, error) {
 			}
 			text = padText(valueText, width, flags)
 		case 'p':
-			valueText := value.Inspect()
+			insVal, err := s.call(ctx, value, "inspect", nil, Nil, Nil)
+			if err != nil {
+				return "", err
+			}
+			valueText := insVal.String()
+			if insVal.Kind() != KindString {
+				if insVal.obj != nil {
+					if sd, ok := insVal.obj.data.(*stringData); ok {
+						valueText = sd.str()
+					} else {
+						valueText = insVal.ToS()
+					}
+				} else {
+					valueText = insVal.ToS()
+				}
+			}
 			if precision >= 0 {
 				runes := []rune(valueText)
 				if len(runes) > precision {
@@ -2020,9 +2301,71 @@ func formatFloatValue(value Value, specifier byte, precision, width int, flags s
 			body = strings.ToUpper(body)
 		}
 	case 'g', 'G':
-		body = strconv.FormatFloat(number, 'g', digits, 64)
-		if specifier == 'G' {
-			body = strings.ToUpper(body)
+		p := digits
+		if p == 0 {
+			p = 1
+		}
+		exp := 0
+		if number != 0 {
+			exp = int(math.Floor(math.Log10(number)))
+		}
+		useE := exp < -4 || exp >= p
+		sharp := strings.Contains(flags, "#")
+		if useE {
+			// e-style: p-1 digits after decimal
+			ePrec := p - 1
+			if ePrec < 0 {
+				ePrec = 0
+			}
+			body = strconv.FormatFloat(number, 'e', ePrec, 64)
+			if specifier == 'G' {
+				body = strings.ToUpper(body)
+			}
+			if !sharp {
+				// trim trailing zeros in mantissa
+				parts := strings.SplitN(body, "e", 2)
+				if len(parts) == 2 {
+					mantissa := parts[0]
+					exps := "e" + parts[1]
+					if strings.Contains(mantissa, ".") {
+						mantissa = strings.TrimRight(mantissa, "0")
+						mantissa = strings.TrimRight(mantissa, ".")
+					}
+					body = mantissa + exps
+				} else {
+					parts = strings.SplitN(body, "E", 2)
+					if len(parts) == 2 {
+						mantissa := parts[0]
+						exps := "E" + parts[1]
+						if strings.Contains(mantissa, ".") {
+							mantissa = strings.TrimRight(mantissa, "0")
+							mantissa = strings.TrimRight(mantissa, ".")
+						}
+						body = mantissa + exps
+					}
+				}
+			}
+		} else {
+			// f-style: p - 1 - exp digits after decimal
+			fPrec := p - 1 - exp
+			if fPrec < 0 {
+				fPrec = 0
+			}
+			body = strconv.FormatFloat(roundDecimal(number, fPrec), 'f', fPrec, 64)
+			if !sharp {
+				if strings.Contains(body, ".") {
+					body = strings.TrimRight(body, "0")
+					body = strings.TrimRight(body, ".")
+				}
+			}
+		}
+		if sharp && !strings.Contains(body, ".") {
+			// ensure decimal point for # flag
+			if idx := strings.IndexAny(body, "eE"); idx >= 0 {
+				body = body[:idx] + "." + body[idx:]
+			} else {
+				body += "."
+			}
 		}
 	}
 	if sign == "" {
@@ -2044,7 +2387,7 @@ func roundDecimal(number float64, digits int) float64 {
 		return number
 	}
 	scaled := number * scale
-	if math.IsInf(scaled, 0) {
+	if math.IsInf(scaled, 0) || math.Abs(scaled) > 1<<53 {
 		return number
 	}
 	return floatModeValue(scaled, floatRoundMode) / scale

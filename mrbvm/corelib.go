@@ -526,6 +526,8 @@ func (s *State) installStringLibrary() {
 	class.define("to_f", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return FloatValue(parseRubyFloat(self.String())), nil
 	})
+	s.ObjectClass.define("sprintf", s.kernelSprintfMethod)
+	s.ObjectClass.define("format", s.kernelSprintfMethod)
 	class.define("chars", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		text := self.String()
 		spans := stringCharSpans(text)
