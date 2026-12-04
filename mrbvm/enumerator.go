@@ -23,6 +23,7 @@ func (s *State) installEnumeratorLibrary() {
 	class.define("to_s", s.enumeratorInspectMethod)
 	class.define("dup", s.enumeratorDupMethod)
 	class.define("initialize_copy", s.enumeratorDupMethod)
+	class.define("initialize", s.enumeratorInitializeMethod)
 
 	class.classMethods["new"] = &method{owner: class, name: "new", native: s.enumeratorNewMethod}
 	class.classMethods["produce"] = &method{owner: class, name: "produce", native: s.enumeratorProduceMethod}
@@ -147,14 +148,49 @@ func (s *State) objectToEnumMethod(ctx context.Context, self Value, args []Value
 }
 
 func (s *State) enumeratorNewMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	if block.IsNil() {
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "Enumerator.new requires a block")}
-	}
 	class, _ := s.asClass(self)
 	if class == nil {
 		class = s.EnumeratorClass
 	}
-	return ObjectValue(&Object{class: class, data: &enumeratorData{generator: block}}), nil
+	// Subclasses (e.g. Enumerator::Lazy) define their own initialize.
+	if class != s.EnumeratorClass {
+		return s.classNewMethod(ctx, self, args, kw, block)
+	}
+	if !block.IsNil() {
+		return ObjectValue(&Object{class: class, data: &enumeratorData{generator: block}}), nil
+	}
+	if len(args) == 0 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments (given 0, expected 1+)")}
+	}
+	// Enumerator.new(obj, method=:each, *args) form
+	method := "each"
+	rest := []Value(nil)
+	if len(args) > 1 {
+		method = args[1].String()
+		rest = args[2:]
+	}
+	return s.toEnum(args[0], method, rest), nil
+}
+
+func (s *State) enumeratorInitializeMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	if self.Kind() != KindObject || self.obj == nil {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not an enumerator")}
+	}
+	if !block.IsNil() {
+		self.obj.data = &enumeratorData{generator: block}
+		return self, nil
+	}
+	if len(args) == 0 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments (given 0, expected 1+)")}
+	}
+	method := "each"
+	rest := []Value(nil)
+	if len(args) > 1 {
+		method = args[1].String()
+		rest = args[2:]
+	}
+	self.obj.data = &enumeratorData{receiver: args[0], method: method, args: append([]Value(nil), rest...)}
+	return self, nil
 }
 
 func (s *State) enumeratorProduceMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

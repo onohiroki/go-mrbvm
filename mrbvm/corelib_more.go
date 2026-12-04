@@ -22,6 +22,8 @@ func (s *State) installAdvancedCoreLibrary() {
 	s.installFloatLibrary()
 	s.installEnumerableExtensionLibrary()
 	s.installPackLibrary()
+	s.installToplevelExtensionLibrary()
+	s.installExitLibrary()
 }
 
 func (s *State) installAdvancedArrayLibrary() {
@@ -2845,4 +2847,137 @@ func floorDiv(left, right int64) int64 {
 		quotient--
 	}
 	return quotient
+}
+
+func (s *State) installToplevelExtensionLibrary() {
+	topSelf := s.TopSelf
+	if topSelf.obj == nil {
+		return
+	}
+	if topSelf.obj.singleton == nil {
+		original := s.classOf(topSelf)
+		topSelf.obj.singleton = newClass("#<Class:"+original.name+">", original)
+		topSelf.obj.singleton.isSingleton = true
+		s.ensureClassObject(topSelf.obj.singleton)
+	}
+	singleton := topSelf.obj.singleton
+	singleton.define("include", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return s.call(ctx, s.classValue(s.ObjectClass), "include", args, Nil, Nil)
+	})
+	singleton.privateMethods["include"] = true
+}
+
+func (s *State) installExitLibrary() {
+	sysExit := newClass("SystemExit", s.ExceptionClass)
+	s.ensureClassObject(sysExit)
+	s.ObjectClass.constants["SystemExit"] = s.classValue(sysExit)
+
+	sysExit.define("initialize", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		status := int64(0)
+		message := "SystemExit"
+		switch len(args) {
+		case 0:
+		case 1:
+			if args[0].Kind() == KindString {
+				message = args[0].String()
+			} else {
+				var err error
+				status, err = s.exitStatusFromValue(args[0])
+				if err != nil {
+					return Nil, err
+				}
+			}
+		case 2:
+			if args[0].Kind() == KindString {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong argument type String (expected Integer)")}
+			}
+			var err error
+			status, err = s.exitStatusFromValue(args[0])
+			if err != nil {
+				return Nil, err
+			}
+			if args[1].Kind() != KindString {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion of "+s.classOf(args[1]).name+" into String")}
+			}
+			message = args[1].String()
+		default:
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, fmt.Sprintf("wrong number of arguments (given %d, expected 0..2)", len(args)))}
+		}
+		if self.obj != nil {
+			self.obj.setIvar("@status", IntValue(status))
+			self.obj.setIvar("@message", StringValue(message))
+			if data, ok := self.obj.data.(*exceptionData); ok {
+				data.message = message
+			}
+		}
+		return self, nil
+	})
+	sysExit.define("status", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if self.obj == nil {
+			return IntValue(0), nil
+		}
+		v := self.obj.ivar("@status")
+		if v.IsNil() {
+			return IntValue(0), nil
+		}
+		return v, nil
+	})
+	sysExit.define("success?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		status := int64(0)
+		if self.obj != nil {
+			v := self.obj.ivar("@status")
+			if v.Kind() == KindInt {
+				status = v.Int()
+			}
+		}
+		return BoolValue(status == 0), nil
+	})
+
+	exitFn := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		status := int64(0)
+		if len(args) > 0 {
+			var err error
+			status, err = s.exitStatusFromValue(args[0])
+			if err != nil {
+				return Nil, err
+			}
+		}
+		exc, err := s.call(ctx, s.classValue(sysExit), "new", []Value{IntValue(status)}, Nil, Nil)
+		if err != nil {
+			return Nil, err
+		}
+		return Nil, &unwindSignal{kind: unwindException, value: exc}
+	}
+	s.ObjectClass.classMethods["exit"] = &method{owner: s.ObjectClass, name: "exit", native: exitFn}
+	s.ObjectClass.privateMethods["exit"] = true
+	s.KernelClass.methods["exit"] = &method{owner: s.KernelClass, name: "exit", native: exitFn}
+	s.KernelClass.privateMethods["exit"] = true
+
+	atExitFn := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if block.IsNil() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "called without a block")}
+		}
+		return block, nil
+	}
+	s.ObjectClass.classMethods["at_exit"] = &method{owner: s.ObjectClass, name: "at_exit", native: atExitFn}
+	s.ObjectClass.privateMethods["at_exit"] = true
+	s.KernelClass.methods["at_exit"] = &method{owner: s.KernelClass, name: "at_exit", native: atExitFn}
+	s.KernelClass.privateMethods["at_exit"] = true
+}
+
+func (s *State) exitStatusFromValue(v Value) (int64, error) {
+	if v.Kind() == KindTrue {
+		return 0, nil
+	}
+	if v.Kind() == KindFalse {
+		return 1, nil
+	}
+	if v.Kind() == KindInt {
+		n := v.Int()
+		if n < -2147483648 || n > 2147483647 {
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, fmt.Sprintf("exit status out of range: %d", n))}
+		}
+		return n, nil
+	}
+	return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
 }

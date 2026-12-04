@@ -1331,6 +1331,21 @@ func New(opts Options) *State {
 		}
 		s.initErr = err
 	}
+	if s.initErr == nil {
+		for _, bc := range [][]byte{enumChainBytecode, enumLazyBytecode} {
+			irep, err := s.LoadBytecode(bc)
+			if err == nil {
+				_, err = s.Execute(context.Background(), irep)
+			}
+			if err != nil {
+				s.initErr = err
+				break
+			}
+		}
+	}
+	if s.initErr == nil {
+		s.installEnumChainCompat()
+	}
 	s.instructionCount = 0
 	s.startTime = time.Now()
 	return s
@@ -2606,7 +2621,8 @@ func (s *State) classIncludeMethod(ctx context.Context, self Value, args []Value
 	if err := s.ensureMutable(self); err != nil {
 		return Nil, err
 	}
-	for _, arg := range args {
+	for i := len(args) - 1; i >= 0; i-- {
+		arg := args[i]
 		if _, ok := s.asClass(arg); !ok {
 			return Nil, fmt.Errorf("mrbvm: include expects a module")
 		}
@@ -2707,16 +2723,17 @@ func (s *State) includeFeatures(base, module *Class, prepend bool) {
 }
 
 func (s *State) objectClassMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	return s.classValue(s.classOf(self)), nil
+	class := s.classOf(self)
+	for class != nil && class.isSingleton && class.super != nil {
+		class = class.super
+	}
+	return s.classValue(class), nil
 }
 
 func (s *State) index(ctx context.Context, recv, index Value) (Value, error) {
 	if recv.obj != nil {
 		switch data := recv.obj.data.(type) {
 		case *arrayData:
-			if err := s.ensureMutable(recv); err != nil {
-				return Nil, err
-			}
 			if index.Kind() == KindObject && index.obj != nil {
 				if rangeIndex, ok := index.obj.data.(*rangeData); ok {
 					return sliceArray(data.values, rangeIndex), nil
@@ -2734,9 +2751,6 @@ func (s *State) index(ctx context.Context, recv, index Value) (Value, error) {
 			}
 			return data.values[pos], nil
 		case *hashData:
-			if err := s.ensureMutable(recv); err != nil {
-				return Nil, err
-			}
 			if i, ok, err := s.hashLookupKey(ctx, data, index); err != nil {
 				return Nil, err
 			} else if ok {
@@ -3686,6 +3700,76 @@ func (s *State) validateRangeBound(low, high Value) error {
 		return &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "bad value for range")}
 	}
 	return nil
+}
+
+func (s *State) rangeEachWithBlock(ctx context.Context, data *rangeData, block Value) (Value, error) {
+	if data.low.IsNil() {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't iterate")}
+	}
+	yield := func(value Value) (bool, error) {
+		if _, err := s.callBlock1(ctx, block, value, Nil); err != nil {
+			if br, ok := err.(*unwindSignal); ok && br.kind == unwindBreak {
+				return false, err
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	if data.low.Kind() == KindInt && (data.high.IsNil() || data.high.Kind() == KindInt) {
+		high := int64(0)
+		if !data.high.IsNil() {
+			high = data.high.Int()
+		}
+		for i := data.low.Int(); ; i++ {
+			if !data.high.IsNil() {
+				if data.exclusive && i >= high {
+					break
+				}
+				if !data.exclusive && i > high {
+					break
+				}
+			}
+			more, err := yield(IntValue(i))
+			if err != nil {
+				return Nil, err
+			}
+			if !more {
+				break
+			}
+			if i == math.MaxInt64 {
+				break
+			}
+		}
+		return Nil, nil
+	}
+	current := data.low
+	for {
+		if !data.high.IsNil() {
+			cmp, err := s.compareValues(ctx, current, data.high, Nil)
+			if err != nil {
+				return Nil, err
+			}
+			if cmp > 0 || (data.exclusive && cmp == 0) {
+				break
+			}
+		}
+		more, err := yield(current)
+		if err != nil {
+			return Nil, err
+		}
+		if !more {
+			break
+		}
+		next, err := s.call(ctx, current, "succ", nil, Nil, Nil)
+		if err != nil {
+			return Nil, err
+		}
+		if valuesEqual(next, current) {
+			break
+		}
+		current = next
+	}
+	return Nil, nil
 }
 
 func (s *State) rangeEachMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -4937,6 +5021,93 @@ func (s *State) privateCallError(recv, self Value, name string) error {
 		return &unwindSignal{kind: unwindException, value: s.newVisibilityError("protected", name, recv)}
 	}
 	return nil
+}
+
+func (s *State) installEnumChainCompat() {
+	chainVal := s.EnumeratorClass.constants["Chain"]
+	chainClass, ok := s.asClass(chainVal)
+	if !ok || chainClass == nil {
+		return
+	}
+	chainClass.define("each", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if block.IsNil() {
+			return s.toEnum(self, "each", nil), nil
+		}
+		enumsVal := Nil
+		if self.obj != nil {
+			enumsVal = self.obj.ivar("@enums")
+		}
+		enums, ok := arrayDataOf(enumsVal)
+		if !ok {
+			return self, nil
+		}
+		for i := 0; i < len(enums.values); i++ {
+			if self.obj != nil {
+				self.obj.setIvar("@pos", IntValue(int64(i)))
+			}
+			e := enums.values[i]
+			if ad, ok := arrayDataOf(e); ok {
+				for _, v := range ad.values {
+					if _, err := s.callBlock1(ctx, block, v, Nil); err != nil {
+						if br, ok := err.(*unwindSignal); ok && br.kind == unwindBreak {
+							return br.value, nil
+						}
+						return Nil, err
+					}
+				}
+				continue
+			}
+			if rd, ok := rangeDataOf(e); ok {
+				_, err := s.rangeEachWithBlock(ctx, rd, block)
+				if err != nil {
+					if br, ok := err.(*unwindSignal); ok && br.kind == unwindBreak {
+						return br.value, nil
+					}
+					return Nil, err
+				}
+				continue
+			}
+			_, err := s.call(ctx, e, "each", nil, Nil, block)
+			if err != nil {
+				if br, ok := err.(*unwindSignal); ok && br.kind == unwindBreak {
+					return br.value, nil
+				}
+				return Nil, err
+			}
+		}
+		return self, nil
+	})
+	chainClass.define("rewind", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		enumsVal := Nil
+		if self.obj != nil {
+			enumsVal = self.obj.ivar("@enums")
+		}
+		enums, ok := arrayDataOf(enumsVal)
+		if !ok {
+			return self, nil
+		}
+		posVal := Nil
+		if self.obj != nil {
+			posVal = self.obj.ivar("@pos")
+		}
+		pos := -1
+		if posVal.Kind() == KindInt {
+			pos = int(posVal.Int())
+		}
+		for pos >= 0 && pos < len(enums.values) {
+			e := enums.values[pos]
+			if _, found := s.classOf(e).lookup("rewind"); found {
+				if _, err := s.call(ctx, e, "rewind", nil, Nil, Nil); err != nil {
+					return Nil, err
+				}
+			}
+			pos--
+		}
+		if self.obj != nil {
+			self.obj.setIvar("@pos", IntValue(int64(pos)))
+		}
+		return self, nil
+	})
 }
 
 func attachedClass(class *Class) *Class {

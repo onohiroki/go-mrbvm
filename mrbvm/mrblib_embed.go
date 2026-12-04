@@ -9,3 +9,9 @@ import _ "embed"
 //
 //go:embed mrblib.mrb
 var mrblibBytecode []byte
+
+//go:embed enum_chain.mrb
+var enumChainBytecode []byte
+
+//go:embed enum_lazy.mrb
+var enumLazyBytecode []byte

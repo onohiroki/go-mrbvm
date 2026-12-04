@@ -5,6 +5,8 @@
 /gomruby
 *.mrb
 !mrbvm/mrblib.mrb
+!mrbvm/enum_chain.mrb
+!mrbvm/enum_lazy.mrb
 *.test
 /dist/
 .DS_Store
