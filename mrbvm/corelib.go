@@ -995,9 +995,16 @@ func (s *State) installRangeLibrary() {
 	class.define("first", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if data, ok := rangeDataOf(self); ok {
 			if len(args) == 0 {
+				if data.low.IsNil() {
+					return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the first element of beginless range")}
+				}
 				return data.low, nil
 			}
-			return s.rangeTake(data, int(args[0].Int()), false)
+			n, err := s.rangeTakeCount(args[0])
+			if err != nil {
+				return Nil, err
+			}
+			return s.rangeTake(data, n, false)
 		}
 		return Nil, nil
 	})
@@ -1006,7 +1013,11 @@ func (s *State) installRangeLibrary() {
 			if len(args) == 0 {
 				return data.high, nil
 			}
-			return s.rangeTake(data, int(args[0].Int()), true)
+			n, err := s.rangeTakeCount(args[0])
+			if err != nil {
+				return Nil, err
+			}
+			return s.rangeTake(data, n, true)
 		}
 		return Nil, nil
 	})
@@ -1109,6 +1120,60 @@ func formatRange(self Value, inspect bool) string {
 	return low + op + high
 }
 
+func (s *State) rangeTakeCount(v Value) (int, error) {
+	switch v.Kind() {
+	case KindInt:
+		n := v.Int()
+		if n < 0 {
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative array size")}
+		}
+		return int(n), nil
+	case KindFloat:
+		f := v.Float()
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not an integer")}
+		}
+		n := int64(f)
+		if float64(n) != f {
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not an integer")}
+		}
+		if n < 0 {
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative array size")}
+		}
+		return int(n), nil
+	default:
+		return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+	}
+}
+
+func rangeIntEnd(data *rangeData) (int64, bool) {
+	if data.high.IsNil() {
+		return 0, false
+	}
+	if data.high.Kind() == KindInt {
+		h := data.high.Int()
+		if data.exclusive {
+			h--
+		}
+		return h, true
+	}
+	if data.high.Kind() == KindFloat {
+		f := data.high.Float()
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		if data.exclusive {
+			// last integer < f
+			if math.Floor(f) == f {
+				return int64(f) - 1, true
+			}
+			return int64(math.Floor(f)), true
+		}
+		return int64(math.Floor(f)), true
+	}
+	return 0, false
+}
+
 func (s *State) rangeTake(data *rangeData, n int, fromEnd bool) (Value, error) {
 	if n < 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative array size")}
@@ -1117,12 +1182,12 @@ func (s *State) rangeTake(data *rangeData, n int, fromEnd bool) (Value, error) {
 		if data.high.IsNil() {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the last element of endless range")}
 		}
-		if data.low.Kind() != KindInt || data.high.Kind() != KindInt {
+		if data.low.Kind() != KindInt {
 			return ArrayValue(nil), nil
 		}
-		high := data.high.Int()
-		if data.exclusive {
-			high--
+		high, ok := rangeIntEnd(data)
+		if !ok {
+			return ArrayValue(nil), nil
 		}
 		start := high - int64(n) + 1
 		if start < data.low.Int() {
@@ -1143,12 +1208,19 @@ func (s *State) rangeTake(data *rangeData, n int, fromEnd bool) (Value, error) {
 	var values []Value
 	for i := int64(0); i < int64(n); i++ {
 		cur := data.low.Int() + i
-		if !data.high.IsNil() && data.high.Kind() == KindInt {
-			if data.exclusive && cur >= data.high.Int() {
-				break
-			}
-			if !data.exclusive && cur > data.high.Int() {
-				break
+		if !data.high.IsNil() {
+			if data.high.Kind() == KindInt {
+				if data.exclusive && cur >= data.high.Int() {
+					break
+				}
+				if !data.exclusive && cur > data.high.Int() {
+					break
+				}
+			} else if data.high.Kind() == KindFloat {
+				end, ok := rangeIntEnd(data)
+				if ok && cur > end {
+					break
+				}
 			}
 		}
 		values = append(values, IntValue(cur))
