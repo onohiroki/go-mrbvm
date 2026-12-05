@@ -670,39 +670,63 @@ func (s *State) enumerableFlatMapMethod(ctx context.Context, self Value, args []
 }
 
 func (s *State) enumerableFirstMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	values, err := s.enumerableCollect(ctx, self, block)
-	if err != nil {
-		return Nil, err
-	}
 	if len(args) == 0 {
-		if len(values) == 0 {
+		var first Value
+		found := false
+		err := s.eachRaw(ctx, self, func(raw []Value) error {
+			first = svalueOf(raw)
+			found = true
+			return errStopEnumeration
+		})
+		if err != nil && err != errStopEnumeration {
+			return Nil, err
+		}
+		if !found {
 			return Nil, nil
 		}
-		return values[0], nil
+		return first, nil
+	}
+	if args[0].Kind() != KindInt {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
 	}
 	n := int(args[0].Int())
 	if n < 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative array size")}
 	}
-	if n > len(values) {
-		n = len(values)
+	result := make([]Value, 0, n)
+	err := s.eachRaw(ctx, self, func(raw []Value) error {
+		result = append(result, svalueOf(raw))
+		if len(result) >= n {
+			return errStopEnumeration
+		}
+		return nil
+	})
+	if err != nil && err != errStopEnumeration {
+		return Nil, err
 	}
-	return ArrayValue(values[:n]), nil
+	return ArrayValue(result), nil
 }
 
 func (s *State) enumerableTakeMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	values, err := s.enumerableCollect(ctx, self, block)
-	if err != nil {
-		return Nil, err
-	}
 	n := intArg(args, 0, 0)
 	if n < 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "attempt to take negative size")}
 	}
-	if n > len(values) {
-		n = len(values)
+	result := make([]Value, 0, n)
+	err := s.eachRaw(ctx, self, func(raw []Value) error {
+		if len(result) >= n {
+			return errStopEnumeration
+		}
+		result = append(result, svalueOf(raw))
+		if len(result) >= n {
+			return errStopEnumeration
+		}
+		return nil
+	})
+	if err != nil && err != errStopEnumeration {
+		return Nil, err
 	}
-	return ArrayValue(append([]Value(nil), values[:n]...)), nil
+	return ArrayValue(result), nil
 }
 
 func (s *State) enumerableDropMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
