@@ -94,20 +94,36 @@ func (s *State) enumerableExtEachSliceMethod(ctx context.Context, self Value, ar
 	if size <= 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "invalid slice size")}
 	}
-	values, err := s.enumCollectValues(ctx, self)
-	if err != nil {
-		return Nil, err
-	}
 	if block.IsNil() {
 		return s.toEnum(self, "each_slice", args), nil
 	}
-	for i := 0; i < len(values); i += size {
-		end := i + size
-		if end > len(values) {
-			end = len(values)
+	buf := make([]Value, 0, size)
+	var breakErr *unwindSignal
+	err = s.eachRaw(ctx, self, func(raw []Value) error {
+		buf = append(buf, svalueOf(raw))
+		if len(buf) == size {
+			slice := ArrayValue(append([]Value(nil), buf...))
+			buf = buf[:0]
+			_, e := s.callBlock1(ctx, block, slice, Nil)
+			if e != nil {
+				if br, ok := e.(*unwindSignal); ok && br.kind == unwindBreak {
+					breakErr = br
+					return errStopEnumeration
+				}
+				return e
+			}
 		}
-		if _, err := s.callBlock1(ctx, block, ArrayValue(append([]Value(nil), values[i:end]...)), Nil); err != nil {
-			return Nil, err
+		return nil
+	})
+	if breakErr != nil {
+		return breakErr.value, nil
+	}
+	if err != nil && err != errStopEnumeration {
+		return Nil, err
+	}
+	if len(buf) > 0 {
+		if _, e := s.callBlock1(ctx, block, ArrayValue(append([]Value(nil), buf...)), Nil); e != nil {
+			return Nil, e
 		}
 	}
 	return Nil, nil
@@ -121,17 +137,36 @@ func (s *State) enumerableExtEachConsMethod(ctx context.Context, self Value, arg
 	if size <= 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "invalid size")}
 	}
-	values, err := s.enumCollectValues(ctx, self)
-	if err != nil {
-		return Nil, err
-	}
 	if block.IsNil() {
 		return s.toEnum(self, "each_cons", args), nil
 	}
-	for i := 0; i+size <= len(values); i++ {
-		if _, err := s.callBlock1(ctx, block, ArrayValue(append([]Value(nil), values[i:i+size]...)), Nil); err != nil {
-			return Nil, err
+	buf := make([]Value, 0, size)
+	var breakErr *unwindSignal
+	err = s.eachRaw(ctx, self, func(raw []Value) error {
+		val := svalueOf(raw)
+		if len(buf) < size {
+			buf = append(buf, val)
+		} else {
+			copy(buf, buf[1:])
+			buf[size-1] = val
 		}
+		if len(buf) == size {
+			_, e := s.callBlock1(ctx, block, ArrayValue(append([]Value(nil), buf...)), Nil)
+			if e != nil {
+				if br, ok := e.(*unwindSignal); ok && br.kind == unwindBreak {
+					breakErr = br
+					return errStopEnumeration
+				}
+				return e
+			}
+		}
+		return nil
+	})
+	if breakErr != nil {
+		return breakErr.value, nil
+	}
+	if err != nil && err != errStopEnumeration {
+		return Nil, err
 	}
 	return Nil, nil
 }

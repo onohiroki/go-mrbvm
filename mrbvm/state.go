@@ -5024,6 +5024,27 @@ func (s *State) privateCallError(recv, self Value, name string) error {
 }
 
 func (s *State) installEnumChainCompat() {
+	lazyVal := s.EnumeratorClass.constants["Lazy"]
+	if lazyClass, ok := s.asClass(lazyVal); ok && lazyClass != nil {
+		toEnum := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+			meth := "each"
+			rest := []Value(nil)
+			if len(args) > 0 {
+				meth = args[0].String()
+				rest = append([]Value(nil), args[1:]...)
+			}
+			return ObjectValue(&Object{class: lazyClass, data: &enumeratorData{
+				collect: func(ctx context.Context, yield func([]Value) (Value, error)) (Value, error) {
+					blk := nativeBlockValue(s.ProcClass, func(ctx context.Context, raw []Value) (Value, error) {
+						return yield(raw)
+					})
+					return s.call(ctx, self, meth, rest, Nil, blk)
+				},
+			}}), nil
+		}
+		lazyClass.define("to_enum", toEnum)
+		lazyClass.define("enum_for", toEnum)
+	}
 	chainVal := s.EnumeratorClass.constants["Chain"]
 	chainClass, ok := s.asClass(chainVal)
 	if !ok || chainClass == nil {
