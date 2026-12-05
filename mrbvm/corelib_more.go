@@ -24,6 +24,7 @@ func (s *State) installAdvancedCoreLibrary() {
 	s.installPackLibrary()
 	s.installToplevelExtensionLibrary()
 	s.installExitLibrary()
+	s.installRangeExtLibrary()
 }
 
 func (s *State) installAdvancedArrayLibrary() {
@@ -2980,4 +2981,375 @@ func (s *State) exitStatusFromValue(v Value) (int64, error) {
 		return n, nil
 	}
 	return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+}
+
+func (s *State) rangeEmpty(ctx context.Context, b, e Value, excl bool) (bool, error) {
+	if b.IsNil() || e.IsNil() {
+		return false, nil
+	}
+	cmp, err := s.compareValues(ctx, b, e, Nil)
+	if err != nil {
+		return true, nil
+	}
+	return cmp > 0 || (cmp == 0 && excl), nil
+}
+
+func (s *State) equalValues(ctx context.Context, a, b Value) (bool, error) {
+	if a.Kind() == b.Kind() && a == b {
+		return true, nil
+	}
+	res, err := s.call(ctx, a, "==", []Value{b}, Nil, Nil)
+	if err != nil {
+		return false, err
+	}
+	return res.Kind() == KindTrue, nil
+}
+
+func (s *State) rangeLess(ctx context.Context, a, b Value, excl bool) (bool, error) {
+	cmp, err := s.compareValues(ctx, a, b, Nil)
+	if err != nil {
+		return false, nil
+	}
+	switch cmp {
+	case 1:
+		return false, nil
+	case 0:
+		return !excl, nil
+	case -1:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func (s *State) installRangeExtLibrary() {
+	rc := s.RangeClass
+	rc.define("max", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		rd, ok := rangeDataOf(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a range")}
+		}
+		beg, end, excl := rd.low, rd.high, rd.exclusive
+		if !block.IsNil() {
+			if end.IsNil() {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the maximum of endless range")}
+			}
+			return s.enumerableExtreme(ctx, self, block, false)
+		}
+		if end.IsNil() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the maximum of endless range")}
+		}
+		if beg.Kind() == KindInt && end.Kind() == KindInt {
+			if beg.Int() > end.Int() || (excl && beg.Int() == end.Int()) {
+				return Nil, nil
+			}
+			if excl {
+				return IntValue(end.Int() - 1), nil
+			}
+			return end, nil
+		}
+		if (beg.Kind() == KindInt || beg.Kind() == KindFloat) && (end.Kind() == KindInt || end.Kind() == KindFloat) {
+			bf := float64(0)
+			if beg.Kind() == KindFloat {
+				bf = beg.Float()
+			} else {
+				bf = float64(beg.Int())
+			}
+			ef := float64(0)
+			if end.Kind() == KindFloat {
+				ef = end.Float()
+			} else {
+				ef = float64(end.Int())
+			}
+			if excl && end.Kind() != KindInt {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "cannot exclude non Integer end value")}
+			}
+			if bf > ef || (excl && bf == ef) {
+				return Nil, nil
+			}
+			if excl {
+				return IntValue(int64(ef) - 1), nil
+			}
+			return end, nil
+		}
+		return s.enumerableExtreme(ctx, self, Nil, false)
+	})
+	rc.define("min", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		rd, ok := rangeDataOf(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a range")}
+		}
+		beg, end, excl := rd.low, rd.high, rd.exclusive
+		if beg.IsNil() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the minimum of beginless range")}
+		}
+		if !block.IsNil() {
+			if end.IsNil() {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the minimum of endless range")}
+			}
+			return s.enumerableExtreme(ctx, self, block, true)
+		}
+		if end.IsNil() {
+			return beg, nil
+		}
+		if beg.Kind() == KindInt && end.Kind() == KindInt {
+			if beg.Int() > end.Int() || (excl && beg.Int() == end.Int()) {
+				return Nil, nil
+			}
+			return beg, nil
+		}
+		if (beg.Kind() == KindInt || beg.Kind() == KindFloat) && (end.Kind() == KindInt || end.Kind() == KindFloat) {
+			bf := float64(0)
+			if beg.Kind() == KindFloat {
+				bf = beg.Float()
+			} else {
+				bf = float64(beg.Int())
+			}
+			ef := float64(0)
+			if end.Kind() == KindFloat {
+				ef = end.Float()
+			} else {
+				ef = float64(end.Int())
+			}
+			if bf > ef || (excl && bf == ef) {
+				return Nil, nil
+			}
+			return beg, nil
+		}
+		return s.enumerableExtreme(ctx, self, Nil, true)
+	})
+	rc.define("cover?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, fmt.Sprintf("wrong number of arguments (given %d, expected 1)", len(args)))}
+		}
+		rd, ok := rangeDataOf(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a range")}
+		}
+		val := args[0]
+		beg, end, excl := rd.low, rd.high, rd.exclusive
+		if beg.IsNil() && end.IsNil() {
+			return True, nil
+		}
+		if rd2, ok2 := rangeDataOf(val); ok2 {
+			beg2, end2, excl2 := rd2.low, rd2.high, rd2.exclusive
+			if beg2.IsNil() && end2.IsNil() {
+				return True, nil
+			}
+			if end.IsNil() {
+				if end2.IsNil() {
+					if _, err := s.compareValues(ctx, beg, beg2, Nil); err != nil {
+						return False, nil
+					}
+					return True, nil
+				}
+				less, err := s.rangeLess(ctx, end2, beg, excl2)
+				if err != nil {
+					return Nil, err
+				}
+				if less {
+					return False, nil
+				}
+				return True, nil
+			}
+			if beg.IsNil() {
+				if beg2.IsNil() {
+					if _, err := s.compareValues(ctx, end, end2, Nil); err != nil {
+						return False, nil
+					}
+					return True, nil
+				}
+				less, err := s.rangeLess(ctx, end, beg2, excl)
+				if err != nil {
+					return Nil, err
+				}
+				if less {
+					return False, nil
+				}
+				return True, nil
+			}
+			if end2.IsNil() {
+				less, err := s.rangeLess(ctx, beg2, end, excl)
+				if err != nil {
+					return Nil, err
+				}
+				return BoolValue(less), nil
+			}
+			if beg2.IsNil() {
+				less, err := s.rangeLess(ctx, beg, end2, excl2)
+				if err != nil {
+					return Nil, err
+				}
+				return BoolValue(less), nil
+			}
+			less, err := s.rangeLess(ctx, end, beg2, excl)
+			if err != nil {
+				return Nil, err
+			}
+			if less {
+				return False, nil
+			}
+			less2, err := s.rangeLess(ctx, end2, beg, excl2)
+			if err != nil {
+				return Nil, err
+			}
+			if less2 {
+				return False, nil
+			}
+			return True, nil
+		}
+		begOk := beg.IsNil()
+		if !begOk {
+			less, err := s.rangeLess(ctx, beg, val, false)
+			if err != nil {
+				return False, nil
+			}
+			begOk = less
+		}
+		if begOk {
+			if end.IsNil() {
+				return True, nil
+			}
+			less, err := s.rangeLess(ctx, val, end, excl)
+			if err != nil {
+				return Nil, err
+			}
+			if less {
+				return True, nil
+			}
+		}
+		return False, nil
+	})
+
+	rc.define("size", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		rd, ok := rangeDataOf(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a range")}
+		}
+		beg, end, excl := rd.low, rd.high, rd.exclusive
+		if beg.IsNil() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't iterate from nil")}
+		}
+		if beg.Kind() == KindFloat {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't iterate from Float")}
+		}
+		if beg.Kind() == KindInt && end.IsNil() {
+			return FloatValue(math.Inf(1)), nil
+		}
+		if beg.Kind() == KindInt && end.Kind() == KindInt {
+			a, b := beg.Int(), end.Int()
+			if b < a || (excl && b == a) {
+				return IntValue(0), nil
+			}
+			diff := b - a
+			if !excl {
+				return IntValue(diff + 1), nil
+			}
+			return IntValue(diff), nil
+		}
+		bf, okb := 0.0, false
+		if beg.Kind() == KindInt {
+			bf, okb = float64(beg.Int()), true
+		} else if beg.Kind() == KindFloat {
+			bf, okb = beg.Float(), true
+		}
+		ef, oke := 0.0, false
+		if end.Kind() == KindInt {
+			ef, oke = float64(end.Int()), true
+		} else if end.Kind() == KindFloat {
+			ef, oke = end.Float(), true
+		}
+		if okb && oke {
+			n := ef - bf
+			errf := (math.Abs(bf) + math.Abs(ef) + math.Abs(ef-bf)) * 2.220446049250313e-16
+			if errf > 0.5 {
+				errf = 0.5
+			}
+			if excl {
+				if n <= 0 {
+					return IntValue(0), nil
+				}
+				if n < 1 {
+					n = 0
+				} else {
+					n = math.Floor(n - errf)
+				}
+			} else {
+				if n < 0 {
+					return IntValue(0), nil
+				}
+				n = math.Floor(n + errf)
+			}
+			if math.IsInf(n+1, 1) {
+				return FloatValue(math.Inf(1)), nil
+			}
+			return IntValue(int64(n + 1)), nil
+		}
+		return Nil, nil
+	})
+
+	rc.define("overlap?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, fmt.Sprintf("wrong number of arguments (given %d, expected 1)", len(args)))}
+		}
+		other, ok := rangeDataOf(args[0])
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "argument must be a range")}
+		}
+		rd, ok := rangeDataOf(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a range")}
+		}
+		selfBegin, selfEnd, selfExcl := rd.low, rd.high, rd.exclusive
+		otherBegin, otherEnd, otherExcl := other.low, other.high, other.exclusive
+		empty1, err := s.rangeEmpty(ctx, selfBegin, otherEnd, otherExcl)
+		if err != nil {
+			return Nil, err
+		}
+		if empty1 {
+			return False, nil
+		}
+		empty2, err := s.rangeEmpty(ctx, otherBegin, selfEnd, selfExcl)
+		if err != nil {
+			return Nil, err
+		}
+		if empty2 {
+			return False, nil
+		}
+		eq, err := s.equalValues(ctx, selfBegin, otherBegin)
+		if err == nil && eq {
+			return True, nil
+		}
+		empty3, err := s.rangeEmpty(ctx, selfBegin, selfEnd, selfExcl)
+		if err != nil {
+			return Nil, err
+		}
+		if empty3 {
+			return False, nil
+		}
+		empty4, err := s.rangeEmpty(ctx, otherBegin, otherEnd, otherExcl)
+		if err != nil {
+			return Nil, err
+		}
+		if empty4 {
+			return False, nil
+		}
+		return True, nil
+	})
+
+	rc.define("__empty_range?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 3 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		b, e := args[0], args[1]
+		excl := args[2].Kind() == KindTrue
+		if b.IsNil() || e.IsNil() {
+			return False, nil
+		}
+		cmp, err := s.compareValues(ctx, b, e, Nil)
+		if err != nil {
+			return True, nil
+		}
+		return BoolValue(cmp > 0 || (cmp == 0 && excl)), nil
+	})
 }

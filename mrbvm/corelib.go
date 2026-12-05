@@ -1110,11 +1110,16 @@ func formatRange(self Value, inspect bool) string {
 }
 
 func (s *State) rangeTake(data *rangeData, n int, fromEnd bool) (Value, error) {
-	if n < 0 || data.low.Kind() != KindInt || data.high.Kind() != KindInt {
-		return ArrayValue(nil), nil
+	if n < 0 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative array size")}
 	}
-	var values []Value
 	if fromEnd {
+		if data.high.IsNil() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the last element of endless range")}
+		}
+		if data.low.Kind() != KindInt || data.high.Kind() != KindInt {
+			return ArrayValue(nil), nil
+		}
 		high := data.high.Int()
 		if data.exclusive {
 			high--
@@ -1123,20 +1128,30 @@ func (s *State) rangeTake(data *rangeData, n int, fromEnd bool) (Value, error) {
 		if start < data.low.Int() {
 			start = data.low.Int()
 		}
+		var values []Value
 		for i := start; i <= high; i++ {
 			values = append(values, IntValue(i))
 		}
-	} else {
-		high := data.low.Int() + int64(n) - 1
-		if high > data.high.Int() || (data.exclusive && high >= data.high.Int()) {
-			high = data.high.Int()
-			if data.exclusive {
-				high--
+		return ArrayValue(values), nil
+	}
+	if data.low.IsNil() {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "cannot get the first element of beginless range")}
+	}
+	if data.low.Kind() != KindInt {
+		return ArrayValue(nil), nil
+	}
+	var values []Value
+	for i := int64(0); i < int64(n); i++ {
+		cur := data.low.Int() + i
+		if !data.high.IsNil() && data.high.Kind() == KindInt {
+			if data.exclusive && cur >= data.high.Int() {
+				break
+			}
+			if !data.exclusive && cur > data.high.Int() {
+				break
 			}
 		}
-		for i := data.low.Int(); i <= high; i++ {
-			values = append(values, IntValue(i))
-		}
+		values = append(values, IntValue(cur))
 	}
 	return ArrayValue(values), nil
 }
