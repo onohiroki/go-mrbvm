@@ -51,6 +51,8 @@ func (s *State) installEvalLibrary() {
 		cref:        s.ObjectClass,
 		owner:       s.ObjectClass,
 		method:      "<main>",
+		file:        "<main>",
+		line:        0,
 	}})
 	s.ObjectClass.define("instance_eval", s.instanceEvalMethod)
 	s.BasicObjectClass.define("instance_eval", s.instanceEvalMethod)
@@ -665,6 +667,41 @@ func bindingOf(value Value) (*bindingData, bool) {
 	return data, ok
 }
 
+func (s *State) procBindingMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	data, ok := procBlockData(self)
+	if ok {
+		file := ""
+		line := 0
+		if data.irep != nil {
+			file = data.irep.Filename
+			if len(data.irep.Lines) > 0 {
+				line = int(data.irep.Lines[0].Line)
+			}
+		}
+		for env := data.env; env != nil; env = env.parent {
+			env.pinned = true
+		}
+		visibility := data.visibility
+		if visibility == "" && data.targetClass != nil {
+			visibility = data.targetClass.defaultVisibility
+		}
+		b := &bindingData{
+			env:         data.env,
+			self:        data.self,
+			targetClass: data.targetClass,
+			cref:        data.cref,
+			owner:       data.owner,
+			method:      data.mid,
+			file:        file,
+			line:        line,
+			visibility:  visibility,
+			inMethod:    false,
+		}
+		return ObjectValue(&Object{class: s.BindingClass, data: b}), nil
+	}
+	return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a proc")}
+}
+
 func (s *State) kernelBindingMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	scope := s.currentEvalContext()
 	file := ""
@@ -718,8 +755,10 @@ func (s *State) bindingDupMethod(ctx context.Context, self Value, args []Value, 
 	if !ok {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a binding")}
 	}
+	base := data.env
+	data.env = &environment{parent: base, pinned: true}
 	copyData := *data
-	copyData.env = copyEnvironmentChain(data.env)
+	copyData.env = &environment{parent: base, pinned: true}
 	return ObjectValue(&Object{class: s.classOf(self), data: &copyData}), nil
 }
 
@@ -731,8 +770,10 @@ func (s *State) bindingInitializeCopyMethod(ctx context.Context, self Value, arg
 	if !ok {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "initialize_copy requires a Binding")}
 	}
+	base := source.env
+	source.env = &environment{parent: base, pinned: true}
 	copyData := *source
-	copyData.env = copyEnvironmentChain(source.env)
+	copyData.env = &environment{parent: base, pinned: true}
 	if self.obj != nil {
 		self.obj.data = &copyData
 	}

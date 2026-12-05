@@ -25,6 +25,7 @@ func (s *State) installProcLibrary() {
 	class.define("curry", s.procCurryMethod)
 	class.define("<<", s.procComposeMethod(false))
 	class.define(">>", s.procComposeMethod(true))
+	class.define("binding", s.procBindingMethod)
 }
 
 func procNativeBlockData(value Value) (*nativeBlockData, bool) {
