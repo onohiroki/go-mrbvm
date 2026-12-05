@@ -1332,7 +1332,7 @@ func New(opts Options) *State {
 		s.initErr = err
 	}
 	if s.initErr == nil {
-		for _, bc := range [][]byte{enumChainBytecode, enumLazyBytecode} {
+		for _, bc := range [][]byte{enumChainBytecode, enumLazyBytecode, numericExtBytecode} {
 			irep, err := s.LoadBytecode(bc)
 			if err == nil {
 				_, err = s.Execute(context.Background(), irep)

@@ -15,3 +15,6 @@ var enumChainBytecode []byte
 
 //go:embed enum_lazy.mrb
 var enumLazyBytecode []byte
+
+//go:embed numeric_ext.mrb
+var numericExtBytecode []byte

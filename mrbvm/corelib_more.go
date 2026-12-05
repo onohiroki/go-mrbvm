@@ -666,10 +666,43 @@ func isRangeValue(value Value) bool {
 func (s *State) installAdvancedIntegerLibrary() {
 	class := s.IntegerClass
 	class.define("div", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if len(args) != 1 || args[0].Kind() != KindInt {
-			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "div expects an integer")}
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "div expects one argument")}
 		}
-		return IntValue(floorDiv(self.Int(), args[0].Int())), nil
+		arg := args[0]
+		if arg.Kind() == KindInt {
+			if arg.Int() == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			return IntValue(floorDiv(self.Int(), arg.Int())), nil
+		}
+		if arg.Kind() == KindFloat {
+			d := arg.Float()
+			if math.IsNaN(d) {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, "NaN")}
+			}
+			if d == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			if math.IsInf(d, 0) {
+				return IntValue(0), nil
+			}
+			q := math.Floor(float64(self.Int()) / d)
+			return IntValue(int64(q)), nil
+		}
+		if f, ok := numericFloat(arg); ok {
+			if math.IsNaN(f) {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, "NaN")}
+			}
+			if f == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			if math.IsInf(f, 0) {
+				return IntValue(0), nil
+			}
+			return IntValue(int64(math.Floor(float64(self.Int()) / f))), nil
+		}
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
 	})
 	class.define("divmod", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 || args[0].Kind() != KindInt {
@@ -704,15 +737,21 @@ func (s *State) installAdvancedIntegerLibrary() {
 	})
 	class.define("bit_length", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		value := self.Int()
+		if value == 0 {
+			return IntValue(0), nil
+		}
+		var ux uint64
 		if value < 0 {
-			value = -value
+			ux = uint64(^value) // ~x
+		} else {
+			ux = uint64(value)
 		}
-		length := 0
-		for value > 0 {
+		length := int64(0)
+		for ux > 0 {
 			length++
-			value >>= 1
+			ux >>= 1
 		}
-		return IntValue(int64(length)), nil
+		return IntValue(length), nil
 	})
 	class.define("digits", s.integerDigitsMethod)
 	class.define("pow", s.integerPowMethod)
@@ -730,6 +769,59 @@ func (s *State) installAdvancedIntegerLibrary() {
 	class.define("truncate", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.integerRoundingMethod(self, args, integerTruncateMode)
 	})
+	class.define("size", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return IntValue(8), nil
+	})
+	class.define("nonzero?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if self.Kind() == KindInt && self.Int() == 0 {
+			return Nil, nil
+		}
+		return self, nil
+	})
+	class.define("remainder", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "remainder expects one argument")}
+		}
+		arg := args[0]
+		if arg.Kind() == KindInt {
+			b := arg.Int()
+			if b == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			a := self.Int()
+			if a == math.MinInt64 && b == -1 {
+				return IntValue(0), nil
+			}
+			return IntValue(a % b), nil
+		}
+		if arg.Kind() == KindFloat {
+			d := arg.Float()
+			if math.IsNaN(d) {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, "NaN")}
+			}
+			if d == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			q := math.Trunc(float64(self.Int()) / d)
+			return FloatValue(float64(self.Int()) - q*d), nil
+		}
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+	})
+
+	s.ensureSingletonOfClass(class).define("sqrt", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		arg := args[0]
+		if arg.Kind() == KindInt {
+			n := arg.Int()
+			if n < 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "non-negative integer required")}
+			}
+			return IntValue(intSqrt(n)), nil
+		}
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "expected Integer")}
+	})
 }
 
 const (
@@ -742,6 +834,22 @@ const (
 // integerRoundingMethod implements Integer#ceil/floor/round/truncate with the
 // optional ndigits argument. Negative ndigits round to a power of ten, which
 // may exceed mrb_int; big.Int keeps the intermediate math exact.
+func intSqrt(n int64) int64 {
+	if n < 2 {
+		return n
+	}
+	x := n
+	y := x - x/2
+	for y < x {
+		x = y
+		if x == 0 {
+			return 0
+		}
+		y = (x + n/x) / 2
+	}
+	return x
+}
+
 func (s *State) integerRoundingMethod(self Value, args []Value, mode int) (Value, error) {
 	if len(args) > 1 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
@@ -836,6 +944,39 @@ func (s *State) installFloatLibrary() {
 			remainder += divisor
 		}
 		return ArrayValue([]Value{IntValue(int64(quotient)), FloatValue(remainder)}), nil
+	})
+	class.define("div", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "div expects one argument")}
+		}
+		_, divisor, ok := numeric(args[0])
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
+		}
+		if math.IsNaN(divisor) {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, "NaN")}
+		}
+		if divisor == 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+		}
+		q := math.Floor(self.Float() / divisor)
+		return IntValue(int64(q)), nil
+	})
+	class.define("remainder", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "remainder expects one argument")}
+		}
+		_, divisor, ok := numeric(args[0])
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
+		}
+		if divisor == 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+		}
+		if math.IsInf(divisor, 0) {
+			return FloatValue(self.Float()), nil
+		}
+		return FloatValue(math.Mod(self.Float(), divisor)), nil
 	})
 	class.define("fdiv", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
@@ -2688,11 +2829,19 @@ func (s *State) integerPowMethod(ctx context.Context, self Value, args []Value, 
 		}
 		return result, nil
 	}
-	base, exponent, modulus := big.NewInt(self.Int()), big.NewInt(args[0].Int()), big.NewInt(args[1].Int())
+	base := big.NewInt(self.Int())
+	exponent := big.NewInt(args[0].Int())
+	modulus := big.NewInt(args[1].Int())
 	if exponent.Sign() < 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative exponent")}
 	}
-	return normalizedBigInt(new(big.Int).Exp(base, exponent, modulus)), nil
+	negMod := modulus.Sign() < 0
+	absMod := new(big.Int).Abs(modulus)
+	res := new(big.Int).Exp(base, exponent, absMod)
+	if negMod && res.Sign() > 0 {
+		res.Sub(res, absMod)
+	}
+	return normalizedBigInt(res), nil
 }
 
 func (s *State) numericBetweenMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
