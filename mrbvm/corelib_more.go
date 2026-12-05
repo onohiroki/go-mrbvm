@@ -774,6 +774,24 @@ func (s *State) installAdvancedIntegerLibrary() {
 	class.define("size", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return IntValue(8), nil
 	})
+	class.define("coerce", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		other := args[0]
+		switch other.Kind() {
+		case KindInt, KindBigInt:
+			return ArrayValue([]Value{other, self}), nil
+		case KindFloat:
+			return ArrayValue([]Value{other, FloatValue(float64(self.Int()))}), nil
+		default:
+			name := "Object"
+			if c := s.classOf(other); c != nil && c.name != "" {
+				name = c.name
+			}
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, fmt.Sprintf("%s can't be coerced into Integer", name))}
+		}
+	})
 	class.define("nonzero?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if self.Kind() == KindInt && self.Int() == 0 {
 			return Nil, nil
@@ -924,6 +942,28 @@ func (s *State) installFloatLibrary() {
 	})
 	class.define("to_f", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return self, nil
+	})
+	class.define("coerce", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		other := args[0]
+		switch other.Kind() {
+		case KindInt:
+			return ArrayValue([]Value{FloatValue(float64(other.Int())), self}), nil
+		case KindFloat:
+			return ArrayValue([]Value{other, self}), nil
+		case KindBigInt:
+			bi, _ := other.BigInt()
+			f, _ := new(big.Float).SetInt(bi).Float64()
+			return ArrayValue([]Value{FloatValue(f), self}), nil
+		default:
+			name := "Object"
+			if c := s.classOf(other); c != nil && c.name != "" {
+				name = c.name
+			}
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, fmt.Sprintf("%s can't be coerced into Float", name))}
+		}
 	})
 	class.define("abs", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return FloatValue(math.Abs(self.Float())), nil
