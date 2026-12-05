@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -25,6 +26,7 @@ func (s *State) installAdvancedCoreLibrary() {
 	s.installToplevelExtensionLibrary()
 	s.installExitLibrary()
 	s.installRangeExtLibrary()
+	s.installSleepLibrary()
 }
 
 func (s *State) installAdvancedArrayLibrary() {
@@ -3185,6 +3187,58 @@ func (s *State) rangeLess(ctx context.Context, a, b Value, excl bool) (bool, err
 	}
 }
 
+func (s *State) installSleepLibrary() {
+	sleepFn := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		sec, ok := numericFloat(args[0])
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into time interval")}
+		}
+		if sec < 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "time interval must not be negative")}
+		}
+		d := time.Duration(sec * float64(time.Second))
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return Nil, ctx.Err()
+		}
+		return IntValue(int64(sec)), nil
+	}
+	usleepFn := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		if args[0].Kind() != KindInt {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into Integer")}
+		}
+		usec := args[0].Int()
+		if usec < 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "time interval must not be negative")}
+		}
+		d := time.Duration(usec) * time.Microsecond
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return Nil, ctx.Err()
+		}
+		return IntValue(0), nil
+	}
+	for _, pair := range []struct {
+		name string
+		fn   func(context.Context, Value, []Value, Value, Value) (Value, error)
+	}{
+		{"sleep", sleepFn},
+		{"usleep", usleepFn},
+	} {
+		s.ObjectClass.classMethods[pair.name] = &method{owner: s.ObjectClass, name: pair.name, native: pair.fn}
+		s.ObjectClass.privateMethods[pair.name] = true
+		s.KernelClass.methods[pair.name] = &method{owner: s.KernelClass, name: pair.name, native: pair.fn}
+		s.KernelClass.privateMethods[pair.name] = true
+	}
+}
 func (s *State) installRangeExtLibrary() {
 	rc := s.RangeClass
 	rc.define("max", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
