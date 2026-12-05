@@ -5129,6 +5129,37 @@ func (s *State) installEnumChainCompat() {
 		}
 		return self, nil
 	})
+	chainClass.define("size", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		enumsVal := Nil
+		if self.obj != nil {
+			enumsVal = self.obj.ivar("@enums")
+		}
+		enums, ok := arrayDataOf(enumsVal)
+		if !ok {
+			return Nil, nil
+		}
+		total := int64(0)
+		for _, e := range enums.values {
+			if _, ok := rangeDataOf(e); ok {
+				return Nil, nil
+			}
+			if _, found := s.classOf(e).lookup("size"); !found {
+				return Nil, nil
+			}
+			sz, err := s.call(ctx, e, "size", nil, Nil, Nil)
+			if err != nil {
+				return Nil, err
+			}
+			if sz.IsNil() {
+				return Nil, nil
+			}
+			if sz.Kind() != KindInt {
+				return Nil, nil
+			}
+			total += sz.Int()
+		}
+		return IntValue(total), nil
+	})
 }
 
 func attachedClass(class *Class) *Class {
