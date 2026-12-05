@@ -42,8 +42,9 @@ The missing mrbgem files fall into these groups:
   - `mruby-range-ext`: 9/11 assertions pass. Remaining 2 failures are a
     core-compat conflict (`Range#last` on endless ranges: range-ext expects
     `RangeError`, core test expects `nil`) and bigint-only `size`.
-  - `mruby-numeric-ext`: 13/16 assertions pass. Remaining failures are
-    int64/bigint overflow edge cases (no bigint in go-mrbvm).
+  - `mruby-numeric-ext`: 15/16 assertions pass. Remaining failure is
+    `Integer#lcm` overflow promotion (numeric-ext expects bigint result;
+    current go-mrbc conformance expects `RangeError` for overflow).
   - `mruby-proc-ext`: 10/14 pass; 4 crashes require the C test helper
     `ProcExtTest`.
   - `mruby-error`: blocked by C test helper (`ExceptionTest`).

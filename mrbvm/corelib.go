@@ -720,35 +720,52 @@ func (s *State) installIntegerLibrary() {
 		}
 		return normalizedBigInt(new(big.Int).Sub(big.NewInt(self.Int()), big.NewInt(1))), nil
 	})
+	integerValueAsBigInt := func(v Value) (*big.Int, bool) {
+		switch v.Kind() {
+		case KindInt:
+			return big.NewInt(v.Int()), true
+		case KindBigInt:
+			b, _ := v.BigInt()
+			return new(big.Int).Set(b), true
+		default:
+			return nil, false
+		}
+	}
 	class.define("gcd", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if len(args) != 1 || args[0].Kind() != KindInt {
+		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "gcd expects an integer")}
 		}
-		a, b := self.Int(), args[0].Int()
-		if a < 0 {
-			a = -a
+		a, ok := integerValueAsBigInt(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not an integer")}
 		}
-		if b < 0 {
-			b = -b
+		b, ok := integerValueAsBigInt(args[0])
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "gcd expects an integer")}
 		}
-		for b != 0 {
-			a, b = b, a%b
-		}
-		return IntValue(a), nil
+		gcd := new(big.Int).GCD(nil, nil, new(big.Int).Abs(a), new(big.Int).Abs(b))
+		return normalizedBigInt(gcd), nil
 	})
 	class.define("lcm", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if len(args) != 1 || args[0].Kind() != KindInt {
+		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "lcm expects an integer")}
 		}
-		a, b := self.Int(), args[0].Int()
-		if a == 0 || b == 0 {
+		a, ok := integerValueAsBigInt(self)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not an integer")}
+		}
+		b, ok := integerValueAsBigInt(args[0])
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "lcm expects an integer")}
+		}
+		if a.Sign() == 0 || b.Sign() == 0 {
 			return IntValue(0), nil
 		}
-		absA := new(big.Int).Abs(big.NewInt(a))
-		absB := new(big.Int).Abs(big.NewInt(b))
+		absA := new(big.Int).Abs(a)
+		absB := new(big.Int).Abs(b)
 		gcd := new(big.Int).GCD(nil, nil, absA, absB)
-		quotient := new(big.Int).Quo(big.NewInt(a), gcd)
-		lcm := new(big.Int).Abs(new(big.Int).Mul(quotient, big.NewInt(b)))
+		quotient := new(big.Int).Quo(new(big.Int).Set(a), gcd)
+		lcm := new(big.Int).Abs(new(big.Int).Mul(quotient, absB))
 		if !lcm.IsInt64() {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "integer overflow in lcm")}
 		}

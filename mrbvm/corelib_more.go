@@ -676,7 +676,36 @@ func (s *State) installAdvancedIntegerLibrary() {
 			if arg.Int() == 0 {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
 			}
+			if self.Kind() == KindBigInt {
+				a, _ := self.BigInt()
+				b := big.NewInt(arg.Int())
+				q, _ := new(big.Int).QuoRem(new(big.Int).Set(a), b, new(big.Int))
+				r := new(big.Int).Sub(a, new(big.Int).Mul(q, b))
+				if r.Sign() != 0 && (r.Sign() < 0) != (b.Sign() < 0) {
+					q.Sub(q, big.NewInt(1))
+				}
+				return normalizedBigInt(q), nil
+			}
 			return IntValue(floorDiv(self.Int(), arg.Int())), nil
+		}
+		if arg.Kind() == KindBigInt {
+			b, _ := arg.BigInt()
+			if b.Sign() == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			var a *big.Int
+			if self.Kind() == KindBigInt {
+				a, _ = self.BigInt()
+				a = new(big.Int).Set(a)
+			} else {
+				a = big.NewInt(self.Int())
+			}
+			q, _ := new(big.Int).QuoRem(a, b, new(big.Int))
+			r := new(big.Int).Sub(a, new(big.Int).Mul(q, b))
+			if r.Sign() != 0 && (r.Sign() < 0) != (b.Sign() < 0) {
+				q.Sub(q, big.NewInt(1))
+			}
+			return normalizedBigInt(q), nil
 		}
 		if arg.Kind() == KindFloat {
 			d := arg.Float()
@@ -688,6 +717,19 @@ func (s *State) installAdvancedIntegerLibrary() {
 			}
 			if math.IsInf(d, 0) {
 				return IntValue(0), nil
+			}
+			if self.Kind() == KindBigInt {
+				a, _ := self.BigInt()
+				af := new(big.Float).SetInt(a)
+				bf := big.NewFloat(d)
+				qf := new(big.Float).Quo(af, bf)
+				qi, _ := qf.Int(nil)
+				// floor adjustment
+				qff := new(big.Float).SetInt(qi)
+				if qf.Cmp(qff) < 0 {
+					qi.Sub(qi, big.NewInt(1))
+				}
+				return normalizedBigInt(qi), nil
 			}
 			q := math.Floor(float64(self.Int()) / d)
 			return IntValue(int64(q)), nil
@@ -701,6 +743,18 @@ func (s *State) installAdvancedIntegerLibrary() {
 			}
 			if math.IsInf(f, 0) {
 				return IntValue(0), nil
+			}
+			if self.Kind() == KindBigInt {
+				a, _ := self.BigInt()
+				af := new(big.Float).SetInt(a)
+				bf := big.NewFloat(f)
+				qf := new(big.Float).Quo(af, bf)
+				qi, _ := qf.Int(nil)
+				qff := new(big.Float).SetInt(qi)
+				if qf.Cmp(qff) < 0 {
+					qi.Sub(qi, big.NewInt(1))
+				}
+				return normalizedBigInt(qi), nil
 			}
 			return IntValue(int64(math.Floor(float64(self.Int()) / f))), nil
 		}
