@@ -19,22 +19,30 @@ func (s *State) installMathLibrary() {
 	mathError := func(name string) error {
 		return &unwindSignal{kind: unwindException, value: newException(domainError, "Numerical argument is out of domain - "+name)}
 	}
-	floatArg := func(args []Value, index int) (float64, error) {
+	floatArg := func(ctx context.Context, args []Value, index int) (float64, error) {
 		if index >= len(args) {
 			return 0, argumentCountError(s, len(args), "1")
 		}
-		value, ok := numericFloat(args[index])
-		if !ok {
+		v := args[index]
+		value, ok := numericFloat(v)
+		if ok {
+			return value, nil
+		}
+		converted, err := s.call(ctx, v, "to_f", nil, Nil, Nil)
+		if err != nil {
+			return 0, err
+		}
+		if converted.Kind() != KindFloat {
 			return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into Float")}
 		}
-		return value, nil
+		return converted.Float(), nil
 	}
 	unary := func(name string, fn func(float64) float64, check func(float64) bool) {
 		class.classMethods[name] = &method{owner: class, name: name, native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 			if len(args) != 1 {
 				return Nil, argumentCountError(s, len(args), "1")
 			}
-			value, err := floatArg(args, 0)
+			value, err := floatArg(ctx, args, 0)
 			if err != nil {
 				return Nil, err
 			}
@@ -55,7 +63,7 @@ func (s *State) installMathLibrary() {
 	unary("tanh", math.Tanh, nil)
 	unary("asinh", math.Asinh, nil)
 	unary("acosh", math.Acosh, func(v float64) bool { return v >= 1 })
-	unary("atanh", math.Atanh, func(v float64) bool { return v > -1 && v < 1 })
+	unary("atanh", math.Atanh, func(v float64) bool { return v >= -1 && v <= 1 })
 	unary("exp", math.Exp, nil)
 	unary("expm1", math.Expm1, nil)
 	unary("log1p", math.Log1p, func(v float64) bool { return v > -1 })
@@ -70,11 +78,11 @@ func (s *State) installMathLibrary() {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
-		y, err := floatArg(args, 0)
+		y, err := floatArg(ctx, args, 0)
 		if err != nil {
 			return Nil, err
 		}
-		x, err := floatArg(args, 1)
+		x, err := floatArg(ctx, args, 1)
 		if err != nil {
 			return Nil, err
 		}
@@ -84,11 +92,11 @@ func (s *State) installMathLibrary() {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
-		x, err := floatArg(args, 0)
+		x, err := floatArg(ctx, args, 0)
 		if err != nil {
 			return Nil, err
 		}
-		y, err := floatArg(args, 1)
+		y, err := floatArg(ctx, args, 1)
 		if err != nil {
 			return Nil, err
 		}
@@ -98,7 +106,7 @@ func (s *State) installMathLibrary() {
 		if len(args) < 1 || len(args) > 2 {
 			return Nil, argumentCountError(s, len(args), "1..2")
 		}
-		x, err := floatArg(args, 0)
+		x, err := floatArg(ctx, args, 0)
 		if err != nil {
 			return Nil, err
 		}
@@ -106,7 +114,7 @@ func (s *State) installMathLibrary() {
 			return Nil, mathError("log")
 		}
 		if len(args) == 2 {
-			base, err := floatArg(args, 1)
+			base, err := floatArg(ctx, args, 1)
 			if err != nil {
 				return Nil, err
 			}
@@ -121,7 +129,7 @@ func (s *State) installMathLibrary() {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
 		}
-		x, err := floatArg(args, 0)
+		x, err := floatArg(ctx, args, 0)
 		if err != nil {
 			return Nil, err
 		}
@@ -132,11 +140,11 @@ func (s *State) installMathLibrary() {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
-		x, err := floatArg(args, 0)
+		x, err := floatArg(ctx, args, 0)
 		if err != nil {
 			return Nil, err
 		}
-		exponent, err := floatArg(args, 1)
+		exponent, err := floatArg(ctx, args, 1)
 		if err != nil {
 			return Nil, err
 		}

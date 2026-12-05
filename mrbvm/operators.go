@@ -57,6 +57,12 @@ func (s *State) installNumericOperatorMethods() {
 			}
 			return s.numericNegate(self)
 		})
+		class.define("+@", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+			if len(args) != 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+			}
+			return self, nil
+		})
 	}
 }
 

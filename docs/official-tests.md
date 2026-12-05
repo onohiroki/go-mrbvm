@@ -8,7 +8,7 @@ They are not a claim that the full upstream suite passes.
 | Area | Included | Available | Notes |
 | --- | ---: | ---: | --- |
 | Core (`mruby/test/t`) | 43 | 50 | missing: `codegen`, `env`, `gc`, `refinement`, `syntax`, `sysfail`, `vformat` |
-| mrbgem test files | 47 | 110 | 28 gems; many host-facing gems are not implemented |
+| mrbgem test files | 48 | 110 | 29 gems; many host-facing gems are not implemented |
 
 `range.rb` and `mruby-string-ext/test/range.rb` were added after a triage run.
 
@@ -47,7 +47,7 @@ The missing mrbgem files fall into these groups:
   - `mruby-proc-ext`: 10/14 pass; 4 crashes require the C test helper
     `ProcExtTest`.
   - `mruby-error`: blocked by C test helper (`ExceptionTest`).
-- **Now passing / included in allowlist**: `mruby-compar-ext`,
+- **Now passing / included in allowlist**: `mruby-compar-ext`, `mruby-math`,
   `mruby-toplevel-ext`, `mruby-exit`, `mruby-enum-lazy`, and
   `mruby-enum-chain` are included in `testdata/official-gems.txt`
   (`exit` is sandbox-safe: raises `SystemExit`).
