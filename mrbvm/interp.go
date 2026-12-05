@@ -2893,16 +2893,7 @@ func (s *State) call(ctx context.Context, recv Value, name string, args []Value,
 			}
 		}
 	}
-	if len(args) == 1 && (recv.Kind() == KindInt || recv.Kind() == KindFloat || recv.Kind() == KindBigInt) {
-		switch name {
-		case "+", "-", "*", "/", "%", "**", "<<", ">>", "&", "|", "^":
-			other := args[0]
-			if other.Kind() != KindInt && other.Kind() != KindFloat && other.Kind() != KindBigInt && !isRationalObject(other) && !isComplexObject(other) {
-				return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass,
-					"no implicit conversion of "+s.classOf(other).name+" into Integer")}
-			}
-		}
-	}
+
 	m, ok := s.classOf(recv).lookup(name)
 	if !ok {
 		return s.invokeMethodMissing(ctx, recv, name, args, kw, block)

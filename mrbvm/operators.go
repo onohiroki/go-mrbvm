@@ -2,6 +2,7 @@ package mrbvm
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/big"
 )
@@ -32,7 +33,7 @@ func (s *State) installNumericOperatorMethods() {
 	for _, name := range integerOperators {
 		name := name
 		s.IntegerClass.define(name, func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-			return s.numericBinaryOperator(self, name, args)
+			return s.numericBinaryOperator(ctx, self, name, args)
 		})
 	}
 	s.IntegerClass.define("~", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -46,7 +47,7 @@ func (s *State) installNumericOperatorMethods() {
 	for _, name := range floatOperators {
 		name := name
 		s.FloatClass.define(name, func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-			return s.numericBinaryOperator(self, name, args)
+			return s.numericBinaryOperator(ctx, self, name, args)
 		})
 	}
 
@@ -63,6 +64,43 @@ func (s *State) installNumericOperatorMethods() {
 			}
 			return self, nil
 		})
+	}
+	cmpOps := []string{"<=>", "<", "<=", ">", ">="}
+	for _, name := range cmpOps {
+		name := name
+		for _, class := range []*Class{s.IntegerClass, s.FloatClass} {
+			class := class
+			class.define(name, func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+				if len(args) != 1 {
+					return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+				}
+				right := args[0]
+				if res, ok := binaryValue(self, name, right); ok {
+					return res, nil
+				}
+				if res, handled, err := s.tryCoerce(ctx, self, right, name); handled {
+					if err != nil {
+						return Nil, err
+					}
+					if name != "<=>" && res.IsNil() {
+						return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "comparison failed")}
+					}
+					return res, nil
+				}
+				if name == "<=>" {
+					return Nil, nil
+				}
+				leftName := "Object"
+				if c := s.classOf(self); c != nil && c.name != "" {
+					leftName = c.name
+				}
+				rightName := "Object"
+				if c := s.classOf(right); c != nil && c.name != "" {
+					rightName = c.name
+				}
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, fmt.Sprintf("comparison of %s with %s failed", leftName, rightName))}
+			})
+		}
 	}
 }
 
@@ -90,7 +128,30 @@ func (s *State) markBuiltinOperatorMethods() {
 	}
 }
 
-func (s *State) numericBinaryOperator(self Value, name string, args []Value) (Value, error) {
+func (s *State) tryCoerce(ctx context.Context, left, right Value, op string) (Value, bool, error) {
+	switch right.Kind() {
+	case KindInt, KindFloat, KindBigInt:
+		return Nil, false, nil
+	}
+	pair, err := s.call(ctx, right, "coerce", []Value{left}, Nil, Nil)
+	if err != nil {
+		if us, ok := err.(*unwindSignal); ok && us.kind == unwindException {
+			cls := s.classOf(us.value)
+			if cls != nil && cls.name == "NoMethodError" {
+				return Nil, false, nil
+			}
+		}
+		return Nil, true, err
+	}
+	arr, ok := arrayDataOf(pair)
+	if !ok || len(arr.values) != 2 {
+		return Nil, true, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "coerce must return [x, y]")}
+	}
+	res, err := s.call(ctx, arr.values[0], op, []Value{arr.values[1]}, Nil, Nil)
+	return res, true, err
+}
+
+func (s *State) numericBinaryOperator(ctx context.Context, self Value, name string, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
 	}
@@ -124,6 +185,9 @@ func (s *State) numericBinaryOperator(self Value, name string, args []Value) (Va
 	}
 	if value, ok := binaryValue(self, name, right); ok {
 		return value, nil
+	}
+	if res, handled, err := s.tryCoerce(ctx, self, right, name); handled {
+		return res, err
 	}
 	return Nil, s.operatorTypeError(right)
 }

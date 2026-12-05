@@ -306,7 +306,7 @@ func (s *State) complexEqualMethod(ctx context.Context, self Value, args []Value
 }
 
 func (s *State) complexPartOp(left Value, name string, right Value) (Value, error) {
-	return s.numericBinaryOperator(left, name, []Value{right})
+	return s.numericBinaryOperator(context.Background(), left, name, []Value{right})
 }
 
 func (s *State) complexArithmeticValues(leftReal, leftImag, rightReal, rightImag Value, op string) (Value, Value, error) {

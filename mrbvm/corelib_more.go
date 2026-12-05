@@ -704,10 +704,19 @@ func (s *State) installAdvancedIntegerLibrary() {
 			}
 			return IntValue(int64(math.Floor(float64(self.Int()) / f))), nil
 		}
+		if res, handled, err := s.tryCoerce(ctx, self, arg, "div"); handled {
+			return res, err
+		}
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
 	})
 	class.define("divmod", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if len(args) != 1 || args[0].Kind() != KindInt {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		if args[0].Kind() != KindInt {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "divmod"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "divmod expects an integer")}
 		}
 		divisor := args[0].Int()
@@ -716,7 +725,13 @@ func (s *State) installAdvancedIntegerLibrary() {
 		return ArrayValue([]Value{IntValue(quotient), IntValue(remainder)}), nil
 	})
 	class.define("fdiv", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if len(args) != 1 || args[0].Kind() != KindInt {
+		if len(args) != 1 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
+		}
+		if args[0].Kind() != KindInt {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "fdiv"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "fdiv expects an integer")}
 		}
 		if args[0].Int() == 0 {
@@ -733,6 +748,9 @@ func (s *State) installAdvancedIntegerLibrary() {
 		}
 		_, divisor, ok := numeric(args[0])
 		if !ok {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "quo"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
 		}
 		return FloatValue(float64(self.Int()) / divisor), nil
@@ -974,6 +992,9 @@ func (s *State) installFloatLibrary() {
 		}
 		_, divisor, ok := numeric(args[0])
 		if !ok {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "divmod"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
 		}
 		if divisor == 0 {
@@ -993,6 +1014,9 @@ func (s *State) installFloatLibrary() {
 		}
 		_, divisor, ok := numeric(args[0])
 		if !ok {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "div"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
 		}
 		if math.IsNaN(divisor) {
@@ -1010,6 +1034,9 @@ func (s *State) installFloatLibrary() {
 		}
 		_, divisor, ok := numeric(args[0])
 		if !ok {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "remainder"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
 		}
 		if divisor == 0 {
@@ -1026,6 +1053,9 @@ func (s *State) installFloatLibrary() {
 		}
 		_, divisor, ok := numeric(args[0])
 		if !ok {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "/"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
 		}
 		return FloatValue(self.Float() / divisor), nil
@@ -1056,6 +1086,9 @@ func (s *State) installFloatLibrary() {
 		}
 		_, divisor, ok := numeric(args[0])
 		if !ok {
+			if res, handled, err := s.tryCoerce(ctx, self, args[0], "/"); handled {
+				return res, err
+			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a number")}
 		}
 		return FloatValue(self.Float() / divisor), nil

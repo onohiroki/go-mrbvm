@@ -215,6 +215,9 @@ func (s *State) integerQuoMethod(ctx context.Context, self Value, args []Value, 
 	}
 	right, ok := numericRat(args[0])
 	if !ok {
+		if res, handled, err := s.tryCoerce(ctx, self, args[0], "quo"); handled {
+			return res, err
+		}
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into Numeric")}
 	}
 	if right.Sign() == 0 {

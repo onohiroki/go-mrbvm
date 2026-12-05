@@ -4,6 +4,7 @@ mruby-array-ext/test/array.rb
 mruby-hash-ext/test/hash.rb
 mruby-string-ext/test/string.rb
 mruby-compar-ext/test/compar.rb
+mruby-coerce/test/coerce.rb
 mruby-enum-ext/test/enum.rb
 mruby-enumerator/test/enumerator.rb
 mruby-object-ext/test/object.rb
