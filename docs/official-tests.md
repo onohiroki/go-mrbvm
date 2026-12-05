@@ -8,7 +8,7 @@ They are not a claim that the full upstream suite passes.
 | Area | Included | Available | Notes |
 | --- | ---: | ---: | --- |
 | Core (`mruby/test/t`) | 43 | 50 | missing: `codegen`, `env`, `gc`, `refinement`, `syntax`, `sysfail`, `vformat` |
-| mrbgem test files | 46 | 110 | 27 gems; many host-facing gems are not implemented |
+| mrbgem test files | 47 | 110 | 28 gems; many host-facing gems are not implemented |
 
 `range.rb` and `mruby-string-ext/test/range.rb` were added after a triage run.
 
@@ -38,12 +38,19 @@ The missing mrbgem files fall into these groups:
   pure-Go `regexp2` engine cannot express (subroutine calls, some lookaround
   combinations, absent repeaters). These should stay documented exclusions
   until an engine change.
-- **Feature extensions that may be fixable**: `mruby-proc-ext`,
-  `mruby-range-ext`, `mruby-numeric-ext`, `mruby-error`.
-- **Partial/now passing**: `mruby-toplevel-ext`, `mruby-exit`,
-  `mruby-enum-lazy`, and `mruby-enum-chain` are included in
-  `testdata/official-gems.txt` (`exit` is sandbox-safe: raises
-  `SystemExit`).
+- **Feature extensions (partial / blocked)**:
+  - `mruby-range-ext`: 9/11 assertions pass. Remaining 2 failures are a
+    core-compat conflict (`Range#last` on endless ranges: range-ext expects
+    `RangeError`, core test expects `nil`) and bigint-only `size`.
+  - `mruby-numeric-ext`: 13/16 assertions pass. Remaining failures are
+    int64/bigint overflow edge cases (no bigint in go-mrbvm).
+  - `mruby-proc-ext`: 10/14 pass; 4 crashes require the C test helper
+    `ProcExtTest`.
+  - `mruby-error`: blocked by C test helper (`ExceptionTest`).
+- **Now passing / included in allowlist**: `mruby-compar-ext`,
+  `mruby-toplevel-ext`, `mruby-exit`, `mruby-enum-lazy`, and
+  `mruby-enum-chain` are included in `testdata/official-gems.txt`
+  (`exit` is sandbox-safe: raises `SystemExit`).
 
 ## ObjectSpace coverage
 

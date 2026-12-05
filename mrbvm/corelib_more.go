@@ -2865,28 +2865,42 @@ func (s *State) numericBetweenMethod(ctx context.Context, self Value, args []Val
 func (s *State) numericClampMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	if len(args) == 1 {
 		if data, ok := rangeDataOf(args[0]); ok {
+			if data.exclusive {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "cannot clamp with an exclusive range")}
+			}
 			args = []Value{data.low, data.high}
 		}
 	}
 	if len(args) != 2 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "clamp expects a range or two bounds")}
 	}
-	if order, err := s.compareValues(ctx, args[0], args[1], Nil); err == nil && order > 0 {
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "min argument must be smaller than max argument")}
+	min, max := args[0], args[1]
+	if !min.IsNil() && !max.IsNil() {
+		order, err := s.compareValues(ctx, min, max, Nil)
+		if err != nil {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "min argument must be smaller than max argument")}
+		}
+		if order > 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "min argument must be smaller than max argument")}
+		}
 	}
-	lower, err := s.compareValues(ctx, self, args[0], Nil)
-	if err != nil {
-		return Nil, err
+	if !min.IsNil() {
+		lower, err := s.compareValues(ctx, self, min, Nil)
+		if err != nil {
+			return Nil, err
+		}
+		if lower < 0 {
+			return min, nil
+		}
 	}
-	if lower < 0 {
-		return args[0], nil
-	}
-	upper, err := s.compareValues(ctx, self, args[1], Nil)
-	if err != nil {
-		return Nil, err
-	}
-	if upper > 0 {
-		return args[1], nil
+	if !max.IsNil() {
+		upper, err := s.compareValues(ctx, self, max, Nil)
+		if err != nil {
+			return Nil, err
+		}
+		if upper > 0 {
+			return max, nil
+		}
 	}
 	return self, nil
 }
