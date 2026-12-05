@@ -766,10 +766,7 @@ func (s *State) installIntegerLibrary() {
 		gcd := new(big.Int).GCD(nil, nil, absA, absB)
 		quotient := new(big.Int).Quo(new(big.Int).Set(a), gcd)
 		lcm := new(big.Int).Abs(new(big.Int).Mul(quotient, absB))
-		if !lcm.IsInt64() {
-			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "integer overflow in lcm")}
-		}
-		return IntValue(lcm.Int64()), nil
+		return normalizedBigInt(lcm), nil
 	})
 	class.define("to_s", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) == 0 {

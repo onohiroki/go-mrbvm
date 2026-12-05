@@ -17,6 +17,7 @@ mruby-method/test/method.rb
 mruby-rational/test/rational.rb
 mruby-complex/test/complex.rb
 mruby-math/test/math.rb
+mruby-numeric-ext/test/numeric.rb
 mruby-regexp/test/regexp.rb
 mruby-fiber/test/fiber.rb
 mruby-fiber/test/fiber2.rb

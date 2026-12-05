@@ -8,7 +8,7 @@ They are not a claim that the full upstream suite passes.
 | Area | Included | Available | Notes |
 | --- | ---: | ---: | --- |
 | Core (`mruby/test/t`) | 43 | 50 | missing: `codegen`, `env`, `gc`, `refinement`, `syntax`, `sysfail`, `vformat` |
-| mrbgem test files | 49 | 110 | 30 gems; many host-facing gems are not implemented |
+| mrbgem test files | 50 | 110 | 31 gems; many host-facing gems are not implemented |
 
 `range.rb` and `mruby-string-ext/test/range.rb` were added after a triage run.
 
@@ -42,16 +42,13 @@ The missing mrbgem files fall into these groups:
   - `mruby-range-ext`: 9/11 assertions pass. Remaining 2 failures are a
     core-compat conflict (`Range#last` on endless ranges: range-ext expects
     `RangeError`, core test expects `nil`) and bigint-only `size`.
-  - `mruby-numeric-ext`: 15/16 assertions pass. Remaining failure is
-    `Integer#lcm` overflow promotion (numeric-ext expects bigint result;
-    current go-mrbc conformance expects `RangeError` for overflow).
   - `mruby-proc-ext`: 10/14 pass; 4 crashes require the C test helper
     `ProcExtTest`.
   - `mruby-error`: blocked by C test helper (`ExceptionTest`).
 - **Now passing / included in allowlist**: `mruby-compar-ext`, `mruby-math`,
-  `mruby-toplevel-ext`, `mruby-exit`, `mruby-enum-lazy`, and
-  `mruby-enum-chain`, and `mruby-coerce` are included in `testdata/official-gems.txt`
-  (`exit` is sandbox-safe: raises `SystemExit`).
+  `mruby-toplevel-ext`, `mruby-exit`, `mruby-enum-lazy`,
+  `mruby-enum-chain`, `mruby-coerce`, and `mruby-numeric-ext` are included in
+  `testdata/official-gems.txt` (`exit` is sandbox-safe: raises `SystemExit`).
 
 ## ObjectSpace coverage
 
