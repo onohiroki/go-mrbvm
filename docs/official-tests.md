@@ -8,7 +8,7 @@ They are not a claim that the full upstream suite passes.
 | Area | Included | Available | Notes |
 | --- | ---: | ---: | --- |
 | Core (`mruby/test/t`) | 43 | 50 | missing: `codegen`, `env`, `gc`, `refinement`, `syntax`, `sysfail`, `vformat` |
-| mrbgem test files | 45 | 110 | 26 gems; many host-facing gems are not implemented |
+| mrbgem test files | 46 | 110 | 27 gems; many host-facing gems are not implemented |
 
 `range.rb` and `mruby-string-ext/test/range.rb` were added after a triage run.
 
@@ -39,13 +39,11 @@ The missing mrbgem files fall into these groups:
   combinations, absent repeaters). These should stay documented exclusions
   until an engine change.
 - **Feature extensions that may be fixable**: `mruby-proc-ext`,
-  `mruby-range-ext`, `mruby-numeric-ext`, `mruby-enum-chain`,
-  `mruby-error`.
-- **Partial/now passing**: `mruby-toplevel-ext`, `mruby-exit`, and
-  `mruby-enum-lazy` are included in `testdata/official-gems.txt`
-  (`exit` is sandbox-safe: raises `SystemExit`). `mruby-enum-chain` is
-  close (one remaining size assertion due to `Range#size` being defined in
-  go-mrbvm).
+  `mruby-range-ext`, `mruby-numeric-ext`, `mruby-error`.
+- **Partial/now passing**: `mruby-toplevel-ext`, `mruby-exit`,
+  `mruby-enum-lazy`, and `mruby-enum-chain` are included in
+  `testdata/official-gems.txt` (`exit` is sandbox-safe: raises
+  `SystemExit`).
 
 ## ObjectSpace coverage
 
