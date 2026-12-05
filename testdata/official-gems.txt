@@ -41,3 +41,5 @@ mruby-objectspace/test/objectspace.rb
 mruby-sprintf/test/sprintf.rb
 mruby-strftime/test/strftime.rb
 mruby-pack/test/pack.rb
+mruby-toplevel-ext/test/toplevel.rb
+mruby-exit/test/exit.rb

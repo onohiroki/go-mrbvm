@@ -8,7 +8,7 @@ They are not a claim that the full upstream suite passes.
 | Area | Included | Available | Notes |
 | --- | ---: | ---: | --- |
 | Core (`mruby/test/t`) | 43 | 50 | missing: `codegen`, `env`, `gc`, `refinement`, `syntax`, `sysfail`, `vformat` |
-| mrbgem test files | 39 | 110 | 23 gems; many host-facing gems are not implemented |
+| mrbgem test files | 44 | 110 | 25 gems; many host-facing gems are not implemented |
 
 `range.rb` and `mruby-string-ext/test/range.rb` were added after a triage run.
 
@@ -40,7 +40,13 @@ The missing mrbgem files fall into these groups:
   until an engine change.
 - **Feature extensions that may be fixable**: `mruby-proc-ext`,
   `mruby-range-ext`, `mruby-numeric-ext`, `mruby-enum-lazy`,
-  `mruby-enum-chain`, `mruby-error`, `mruby-exit`, `mruby-toplevel-ext`.
+  `mruby-enum-chain`, `mruby-error`.
+- **Partial/now passing**: `mruby-toplevel-ext` and `mruby-exit` are included
+  in `testdata/official-gems.txt` (`exit` is sandbox-safe: raises `SystemExit`).
+  `mruby-enum-chain` is close (one remaining size assertion due to
+  `Range#size` being defined in go-mrbvm). `mruby-enum-lazy` no longer hangs
+  on infinite-source `first`/`zip` cases, but one upstream test still crashes
+  (`to_enum(:each_slice, ...)` path).
 
 ## ObjectSpace coverage
 
