@@ -13,9 +13,8 @@ import (
 	"github.com/onohiroki/go-mrbvm/mrbvm"
 )
 
-func soakRun(t *testing.T, source string) {
+func soakRun(t *testing.T, data []byte) {
 	t.Helper()
-	data := compileSource(t, "soak.rb", source)
 	state := mrbvm.New(mrbvm.Options{Stdout: io.Discard})
 	if _, err := state.Run(context.Background(), data); err != nil {
 		state.Close()
@@ -58,8 +57,9 @@ func TestSoakFiberEnumerator(t *testing.T) {
   f.resume
 end
 `
+	data := compileSource(t, "soak.rb", source)
 	for i := 0; i < 100; i++ {
-		soakRun(t, source)
+		soakRun(t, data)
 	}
 	if err := waitForGoroutines(before); err != nil {
 		t.Fatal(err)
@@ -89,8 +89,9 @@ f.resume
 e = [1, 2, 3].each
 e.next
 `
+	data := compileSource(t, "soak_suspended.rb", source)
 	for i := 0; i < 1000; i++ {
-		soakRun(t, source)
+		soakRun(t, data)
 	}
 	if err := waitForGoroutines(before); err != nil {
 		t.Fatal(err)
