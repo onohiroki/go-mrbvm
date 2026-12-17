@@ -238,8 +238,70 @@ func goModFile(version, replaceDir string) string {
 	b.WriteString("require github.com/onohiroki/go-mrbvm " + version + "\n")
 	if replaceDir != "" {
 		b.WriteString("\nreplace github.com/onohiroki/go-mrbvm => " + filepath.ToSlash(replaceDir) + "\n")
+		// Go ignores replace directives in a replaced module's go.mod, so carry
+		// over a local go-mrbc replace for coordinated development builds.
+		if mrbcDir := localReplacePath(replaceDir, "github.com/onohiroki/go-mrbc"); mrbcDir != "" {
+			b.WriteString("\nreplace github.com/onohiroki/go-mrbc => " + filepath.ToSlash(mrbcDir) + "\n")
+		}
 	}
 	return b.String()
+}
+
+// localReplacePath returns the absolute local path of a replace directive in
+// moduleDir/go.mod when it targets module and uses a directory replacement.
+func localReplacePath(moduleDir, module string) string {
+	data, err := os.ReadFile(filepath.Join(moduleDir, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	inBlock := false
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if index := strings.Index(line, "//"); index >= 0 {
+			line = strings.TrimSpace(line[:index])
+		}
+		if line == "" {
+			continue
+		}
+		if line == "replace (" || strings.HasPrefix(line, "replace (") {
+			inBlock = true
+			continue
+		}
+		if inBlock && line == ")" {
+			inBlock = false
+			continue
+		}
+		var entry string
+		switch {
+		case strings.HasPrefix(line, "replace "):
+			entry = strings.TrimSpace(strings.TrimPrefix(line, "replace "))
+		case inBlock:
+			entry = line
+		default:
+			continue
+		}
+		arrow := strings.Index(entry, "=>")
+		if arrow < 0 {
+			continue
+		}
+		left := strings.Fields(strings.TrimSpace(entry[:arrow]))
+		if len(left) == 0 || left[0] != module {
+			continue
+		}
+		right := strings.TrimSpace(entry[arrow+2:])
+		if right == "" || strings.ContainsAny(right, " \t") {
+			continue
+		}
+		path := right
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(moduleDir, path)
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
+		return path
+	}
+	return ""
 }
 
 func goLanguageVersion() string {
