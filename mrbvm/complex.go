@@ -148,6 +148,18 @@ func (s *State) installComplexLibrary() {
 		f, _ := numericFloat(data.real)
 		return FloatValue(f), nil
 	})
+	class.define("to_r", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		data, ok := complexOf(self)
+		if !ok || !s.complexImagZero(data.imag) {
+			text := s.complexString(self, false)
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "can't convert "+text+" into Rational")}
+		}
+		rat, ok := numericRat(data.real)
+		if !ok {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "can't convert "+s.complexString(self, false)+" into Rational")}
+		}
+		return s.rationalValue(rat), nil
+	})
 	class.define("to_i", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := complexOf(self)
 		if !ok || !s.complexImagZero(data.imag) {
@@ -352,33 +364,178 @@ func (s *State) complexArithmeticValues(leftReal, leftImag, rightReal, rightImag
 	return Nil, Nil, nil
 }
 
-func (s *State) complexArithmetic(left Value, op string, right Value) (Value, error) {
-	leftReal, leftImag := left, Value(IntValue(0))
-	if data, ok := complexOf(left); ok {
-		leftReal, leftImag = data.real, data.imag
+func complexParts(value Value) (real, imag Value, isComplex bool) {
+	if data, ok := complexOf(value); ok {
+		return data.real, data.imag, true
 	}
-	rightReal, rightImag := right, Value(IntValue(0))
-	if data, ok := complexOf(right); ok {
-		rightReal, rightImag = data.real, data.imag
+	return value, Value(IntValue(0)), false
+}
+
+func exactNumericPart(value Value) bool {
+	if value.Kind() == KindInt || value.Kind() == KindBigInt {
+		return true
 	}
-	if op == "/" {
-		ar, _ := numericFloat(leftReal)
-		ai, _ := numericFloat(leftImag)
-		br, _ := numericFloat(rightReal)
-		bi, _ := numericFloat(rightImag)
-		if br == 0 && bi == 0 {
+	_, ok := rationalOf(value)
+	return ok
+}
+
+func (s *State) complexPartQuoExact(part, rhs Value) (Value, error) {
+	left, ok := numericRat(part)
+	if !ok {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "not a numeric")}
+	}
+	right, ok := numericRat(rhs)
+	if !ok || right.Sign() == 0 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+	}
+	return s.rationalCanonicalValue(new(big.Rat).Quo(left, right)), nil
+}
+
+func (s *State) complexPartQuoScalar(part, rhs Value) (Value, error) {
+	if part.Kind() == KindFloat {
+		r, ok := numericFloat(rhs)
+		if !ok || r == 0 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
 		}
-		// Scale by the larger component so a quotient whose parts overflow
-		// the square of the denominator still comes out finite.
-		if math.Abs(br) >= math.Abs(bi) {
-			ratio := bi / br
-			denominator := br + ratio*bi
-			return s.complexValue(FloatValue((ar+ai*ratio)/denominator), FloatValue((ai-ar*ratio)/denominator)), nil
+		return FloatValue(part.Float() / r), nil
+	}
+	return s.complexPartQuoExact(part, rhs)
+}
+
+func (s *State) complexDivide(left, right Value) (Value, error) {
+	leftReal, leftImag, leftComplex := complexParts(left)
+	rightReal, rightImag, rightComplex := complexParts(right)
+	if !rightComplex {
+		rightScalar := rightReal
+		if rightScalar.Kind() == KindFloat {
+			f := rightScalar.Float()
+			if f == 0 {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+			}
+			ar, _ := numericFloat(leftReal)
+			ai, _ := numericFloat(leftImag)
+			return s.complexValue(FloatValue(ar/f), FloatValue(ai/f)), nil
 		}
-		ratio := br / bi
-		denominator := bi + ratio*br
-		return s.complexValue(FloatValue((ar*ratio+ai)/denominator), FloatValue((ai*ratio-ar)/denominator)), nil
+		if !exactNumericPart(rightScalar) {
+			return s.complexDivideFloat(leftReal, leftImag, rightReal, rightImag)
+		}
+		if r, ok := numericRat(rightScalar); ok && r.Sign() == 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+		}
+		real, err := s.complexPartQuoScalar(leftReal, rightScalar)
+		if err != nil {
+			return Nil, err
+		}
+		imag, err := s.complexPartQuoScalar(leftImag, rightScalar)
+		if err != nil {
+			return Nil, err
+		}
+		return s.complexValue(real, imag), nil
+	}
+	// Complex divisor. Exact when neither side carries a Float part.
+	exact := exactNumericPart(leftReal) && exactNumericPart(leftImag) &&
+		exactNumericPart(rightReal) && exactNumericPart(rightImag)
+	if !leftComplex {
+		exact = exactNumericPart(leftReal) && exactNumericPart(rightReal) && exactNumericPart(rightImag)
+		leftImag = IntValue(0)
+	}
+	if exact {
+		ar, _ := numericRat(leftReal)
+		ai, _ := numericRat(leftImag)
+		br, _ := numericRat(rightReal)
+		bi, _ := numericRat(rightImag)
+		n := new(big.Rat).Add(new(big.Rat).Mul(br, br), new(big.Rat).Mul(bi, bi))
+		if n.Sign() == 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+		}
+		zr := new(big.Rat).Add(new(big.Rat).Mul(ar, br), new(big.Rat).Mul(ai, bi))
+		zi := new(big.Rat).Sub(new(big.Rat).Mul(ai, br), new(big.Rat).Mul(ar, bi))
+		zr.Quo(zr, n)
+		zi.Quo(zi, n)
+		return s.complexValue(s.rationalCanonicalValue(zr), s.rationalCanonicalValue(zi)), nil
+	}
+	return s.complexDivideFloat(leftReal, leftImag, rightReal, rightImag)
+}
+
+func (s *State) complexDivideFloat(leftReal, leftImag, rightReal, rightImag Value) (Value, error) {
+	ar, _ := numericFloat(leftReal)
+	ai, _ := numericFloat(leftImag)
+	br, _ := numericFloat(rightReal)
+	bi, _ := numericFloat(rightImag)
+	if br == 0 && bi == 0 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+	}
+	// Scale by the larger component so a quotient whose parts overflow
+	// the square of the denominator still comes out finite.
+	if math.Abs(br) >= math.Abs(bi) {
+		ratio := bi / br
+		denominator := br + ratio*bi
+		return s.complexValue(FloatValue((ar+ai*ratio)/denominator), FloatValue((ai-ar*ratio)/denominator)), nil
+	}
+	ratio := br / bi
+	denominator := bi + ratio*br
+	return s.complexValue(FloatValue((ar*ratio+ai)/denominator), FloatValue((ai*ratio-ar)/denominator)), nil
+}
+
+func (s *State) complexArithmetic(left Value, op string, right Value) (Value, error) {
+	leftReal, leftImag, leftComplex := complexParts(left)
+	rightReal, rightImag, rightComplex := complexParts(right)
+	if op == "/" {
+		return s.complexDivide(left, right)
+	}
+	switch {
+	case !leftComplex && rightComplex:
+		switch op {
+		case "+":
+			real, err := s.complexPartOp(leftReal, "+", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			return s.complexValue(real, rightImag), nil
+		case "-":
+			real, err := s.complexPartOp(leftReal, "-", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			return s.complexValue(real, s.complexNegatePart(rightImag)), nil
+		case "*":
+			real, err := s.complexPartOp(leftReal, "*", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			imag, err := s.complexPartOp(leftReal, "*", rightImag)
+			if err != nil {
+				return Nil, err
+			}
+			return s.complexValue(real, imag), nil
+		}
+		return Nil, nil
+	case leftComplex && !rightComplex:
+		switch op {
+		case "+":
+			real, err := s.complexPartOp(leftReal, "+", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			return s.complexValue(real, leftImag), nil
+		case "-":
+			real, err := s.complexPartOp(leftReal, "-", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			return s.complexValue(real, leftImag), nil
+		case "*":
+			real, err := s.complexPartOp(leftReal, "*", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			imag, err := s.complexPartOp(leftImag, "*", rightReal)
+			if err != nil {
+				return Nil, err
+			}
+			return s.complexValue(real, imag), nil
+		}
+		return Nil, nil
 	}
 	real, imag, err := s.complexArithmeticValues(leftReal, leftImag, rightReal, rightImag, op)
 	if err != nil {
@@ -475,20 +632,35 @@ func complexAbs(value complex128) float64 {
 func complexReal(value complex128) float64 { return real(value) }
 func complexImag(value complex128) float64 { return imag(value) }
 
+func complexPartToS(value Value) string {
+	if rat, ok := rationalOf(value); ok {
+		return rat.Num().String() + "/" + rat.Denom().String()
+	}
+	return value.ToS()
+}
+
+func complexPartInspect(value Value) string {
+	if rat, ok := rationalOf(value); ok {
+		return "(" + rat.Num().String() + "/" + rat.Denom().String() + ")"
+	}
+	return value.Inspect()
+}
+
 func (s *State) complexString(self Value, inspect bool) string {
 	data, ok := complexOf(self)
 	if !ok {
 		return "(0+0i)"
 	}
-	realText := data.real.ToS()
-	imagText := data.imag.ToS()
-	negative := strings.HasPrefix(imagText, "-")
+	realText := complexPartToS(data.real)
+	imagToS := complexPartToS(data.imag)
+	negative := strings.HasPrefix(imagToS, "-")
+	imagText := imagToS
 	if negative {
 		imagText = imagText[1:]
 	}
 	if inspect {
-		realText = data.real.Inspect()
-		imagText = data.imag.Inspect()
+		realText = complexPartInspect(data.real)
+		imagText = complexPartInspect(data.imag)
 		if negative {
 			if strings.HasPrefix(imagText, "-") {
 				imagText = imagText[1:]

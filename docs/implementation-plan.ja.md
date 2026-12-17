@@ -7,10 +7,10 @@
 
 ## 1. 目的
 
-- `github.com/onohiroki/go-mrbvm` として、**pure Go** の mruby 4.0.0 VM を実装する。
+- `github.com/onohiroki/go-mrbvm` として、**pure Go** の mruby 4.1.1 VM を実装する。
 - 入力は **RITE 04.00**。
   - 別リポジトリ `go-mrbc` が生成した `.mrb`
-  - 本家 mruby 4.0.0 の `mrbc` が生成した `.mrb`
+  - 本家 mruby 4.1.1 の `mrbc` が生成した `.mrb`
 - Go ツールのマクロ言語として埋め込めるホスト API を提供する。
 - `gomruby`（mruby 相当）と `gomirb`（mirb 相当）を提供する。
 - cgo やネイティブ依存を持たない。
@@ -165,11 +165,11 @@ type Value struct {
    - `Proc`, `Method`
    - `Exception` 階層
 2. **mruby の mrblib をロード**
-   - mruby 4.0.0 の `mrblib` や pure-Ruby mrbgem を `go-mrbc` で
+   - mruby 4.1.1 の `mrblib` や pure-Ruby mrbgem を `go-mrbc` で
      コンパイルし、VM 起動時にロード。
    - C 実装が必要なメソッドは Go native で補う。
 3. **公式テストで不足を埋める**
-   - mruby 4.0.0 のテストを通しながらメソッドを追加。
+   - mruby 4.1.1 のテストを通しながらメソッドを追加。
    - ChibiRuby の `sig/*.rbs` をコア API のチェックリストとして使う。
 
 最初から全 mrbgem を実装しない。適合コーパスに必要な範囲から始める。
@@ -294,7 +294,7 @@ type Func func(ctx context.Context, s *State, self Value, args []Value, block Va
 - ファズ: RITE バイナリ破損、生成プログラム
 - GC: `ObjectSpace`, `GC.start`, 大量確保、循環参照
 - 例外: ensure 巻き戻し、backtrace
-- ベンチマーク: C mruby 4.0.0 との比較
+- ベンチマーク: C mruby 4.1.1 との比較
 
 ## 13. マイルストーン
 
@@ -434,9 +434,9 @@ type Func func(ctx context.Context, s *State, self Value, args []Value, block Va
   block 引数/ensure/Int・Float の厳密比較/Numeric#step/autoload/Hash 再入ガード/
   UTF-8 文字単位 String を実装し、公式テストを 35 ファイルへ拡大。続く
   言語意味論 L0–L4 で 43 ファイル・mrbgem 18 スイートへ拡大。残りは
-  GC/REnv/C gem ヘルパ、4.0.0 以降の構文、Onigmo 構文 suite、
+  GC/REnv/C gem ヘルパ、4.1.1 時点で未対応の構文、Onigmo 構文 suite、
   `Set` / `Struct` / `Data`
-- `Float::NAN == Float::NAN` は 4.0.0 の `OP_EQ` が `true`、開発ツリーと
+- `Float::NAN == Float::NAN` は 4.0.0 の `OP_EQ` が `true` だったが、4.1.1 と
   CRuby が `false`。共有コーパスはこの参照バグを表明せず、VM は CRuby に従う
 - 結果は [benchmarks.ja.md](benchmarks.ja.md) に記録
 

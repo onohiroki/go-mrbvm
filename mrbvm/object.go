@@ -448,6 +448,7 @@ func (c *Class) define(name string, fn NativeFunc) {
 func (c *Class) defineIrep(name string, irep *Irep) {
 	if c.singletonOf != nil {
 		c.singletonOf.classMethods[name] = &method{owner: c, name: name, irep: irep}
+		delete(c.singletonOf.undefMethods, name)
 		if c.defaultVisibility == "private" {
 			if !c.singletonOf.privateClassMethods[name] && c.state != nil {
 				c.state.classPrivateCount++
@@ -464,6 +465,7 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 	}
 	m := &method{owner: c, name: name, irep: irep}
 	c.methods[name] = m
+	delete(c.undefMethods, name)
 	c.applyVisibility(name)
 	if c.moduleFunction {
 		c.classMethods[name] = m
@@ -479,6 +481,7 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 
 func (c *Class) defineClassIrep(name string, irep *Irep) {
 	c.classMethods[name] = &method{owner: c, name: name, irep: irep}
+	delete(c.undefMethods, name)
 	c.noteDefinition(name)
 }
 

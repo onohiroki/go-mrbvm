@@ -6,6 +6,9 @@ func (s *State) installSymbolLibrary() {
 	class := s.SymbolClass
 	class.define("size", s.symbolLengthMethod)
 	class.define("length", s.symbolLengthMethod)
+	class.define("name", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return frozenString(self.String()), nil
+	})
 	class.define("empty?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return BoolValue(self.String() == ""), nil
 	})

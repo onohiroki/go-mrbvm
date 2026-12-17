@@ -3,6 +3,7 @@ package mrbvm
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -13,19 +14,92 @@ type timeData struct {
 
 func (s *State) installTimeClass() {
 	class := s.TimeClass
+	includeModule(class, s.ComparableClass)
 	class.classMethods["now"] = &method{owner: class, name: "now", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.newTimeValue(s.now()), nil
 	}}
 	class.classMethods["at"] = &method{owner: class, name: "at", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		if len(args) != 1 {
-			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "Time.at expects one argument")}
+		if len(args) < 1 || len(args) > 2 {
+			return Nil, argumentCountError(s, len(args), "1..2")
 		}
-		if args[0].Kind() == KindFloat {
-			seconds := int64(args[0].Float())
-			nanos := int64((args[0].Float() - float64(seconds)) * 1e9)
-			return s.newTimeValue(time.Unix(seconds, nanos)), nil
+		var secFloat float64
+		var secInt int64
+		hasFrac := false
+		floatSeconds := func(v Value) (float64, error) {
+			switch v.Kind() {
+			case KindInt:
+				return float64(v.Int()), nil
+			case KindBigInt:
+				bi, _ := v.BigInt()
+				if !bi.IsInt64() {
+					return 0, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "time out of range")}
+				}
+				return float64(bi.Int64()), nil
+			case KindFloat:
+				f := v.Float()
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					msg := "NaN"
+					if math.IsInf(f, 1) {
+						msg = "Infinity"
+					} else if math.IsInf(f, -1) {
+						msg = "-Infinity"
+					}
+					return 0, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, msg)}
+				}
+				return f, nil
+			}
+			if rat, ok := rationalOf(v); ok {
+				f, _ := rat.Float64()
+				return f, nil
+			}
+			return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into time")}
 		}
-		return s.newTimeValue(time.Unix(args[0].Int(), 0)), nil
+		if args[0].Kind() == KindInt {
+			secInt = args[0].Int()
+		} else {
+			f, err := floatSeconds(args[0])
+			if err != nil {
+				return Nil, err
+			}
+			secFloat = f
+			hasFrac = true
+		}
+		var nanos int64
+		if hasFrac {
+			whole := math.Floor(secFloat)
+			secInt = int64(whole)
+			nanos = int64(math.Round((secFloat - whole) * 1e9))
+		}
+		if len(args) == 2 {
+			usecVal := args[1]
+			if usecVal.Kind() == KindFloat {
+				f := usecVal.Float()
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					msg := "NaN"
+					if math.IsInf(f, 1) {
+						msg = "Infinity"
+					} else if math.IsInf(f, -1) {
+						msg = "-Infinity"
+					}
+					return Nil, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, msg)}
+				}
+				nanos += int64(math.Round(f * 1e3))
+			} else if usecVal.Kind() == KindInt {
+				nanos += usecVal.Int() * 1e3
+			} else if rat, ok := rationalOf(usecVal); ok {
+				f, _ := rat.Float64()
+				nanos += int64(math.Round(f * 1e3))
+			} else {
+				return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into time")}
+			}
+		}
+		secInt += nanos / 1e9
+		nanos %= 1e9
+		if nanos < 0 {
+			secInt--
+			nanos += 1e9
+		}
+		return s.newTimeValue(time.Unix(secInt, nanos)), nil
 	}}
 	timeFromArgs := func(args []Value, loc *time.Location) (Value, error) {
 		if len(args) < 1 || len(args) > 7 {
@@ -118,7 +192,7 @@ func (s *State) installTimeClass() {
 	})
 	class.define("to_s", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if data, ok := timeOf(self); ok {
-			return StringValue(data.value.Format("2006-01-02 15:04:05 -0700")), nil
+			return StringValue(data.value.Format("2006-01-02 15:04:05 MST")), nil
 		}
 		return Nil, nil
 	})
@@ -132,10 +206,13 @@ func (s *State) installTimeClass() {
 	class.define("month", timeComponent(func(t time.Time) int64 { return int64(t.Month()) }))
 	class.define("mon", timeComponent(func(t time.Time) int64 { return int64(t.Month()) }))
 	class.define("day", timeComponent(func(t time.Time) int64 { return int64(t.Day()) }))
+	class.define("mday", timeComponent(func(t time.Time) int64 { return int64(t.Day()) }))
 	class.define("hour", timeComponent(func(t time.Time) int64 { return int64(t.Hour()) }))
 	class.define("min", timeComponent(func(t time.Time) int64 { return int64(t.Minute()) }))
 	class.define("sec", timeComponent(func(t time.Time) int64 { return int64(t.Second()) }))
 	class.define("usec", timeComponent(func(t time.Time) int64 { return int64(t.Nanosecond() / 1000) }))
+	class.define("nsec", timeComponent(func(t time.Time) int64 { return int64(t.Nanosecond()) }))
+	class.define("tv_nsec", timeComponent(func(t time.Time) int64 { return int64(t.Nanosecond()) }))
 	class.define("wday", timeComponent(func(t time.Time) int64 { return int64(t.Weekday()) }))
 	class.define("yday", timeComponent(func(t time.Time) int64 { return int64(t.YearDay()) }))
 	class.define("utc?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -144,6 +221,136 @@ func (s *State) installTimeClass() {
 			return BoolValue(name == "UTC" && offset == 0), nil
 		}
 		return False, nil
+	})
+	class.define("gmt?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			name, offset := data.value.Zone()
+			return BoolValue(name == "UTC" && offset == 0), nil
+		}
+		return False, nil
+	})
+	class.define("dst?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		data, ok := timeOf(self)
+		if !ok {
+			return False, nil
+		}
+		name, offset := data.value.Zone()
+		if name == "UTC" && offset == 0 {
+			return False, nil
+		}
+		year := data.value.Year()
+		jan := time.Date(year, 1, 1, 0, 0, 0, 0, data.value.Location())
+		jul := time.Date(year, 7, 1, 0, 0, 0, 0, data.value.Location())
+		_, janOff := jan.Zone()
+		_, julOff := jul.Zone()
+		if janOff == julOff {
+			return False, nil
+		}
+		_, stdOff := jan.Zone()
+		if julOff < janOff {
+			stdOff = julOff
+		}
+		return BoolValue(offset != stdOff), nil
+	})
+	class.define("asctime", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			return StringValue(data.value.Format("Mon Jan _2 15:04:05 2006")), nil
+		}
+		return Nil, nil
+	})
+	class.define("ctime", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			return StringValue(data.value.Format("Mon Jan _2 15:04:05 2006")), nil
+		}
+		return Nil, nil
+	})
+	class.define("getgm", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			return s.newTimeValue(data.value.UTC()), nil
+		}
+		return Nil, nil
+	})
+	class.define("getutc", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			return s.newTimeValue(data.value.UTC()), nil
+		}
+		return Nil, nil
+	})
+	class.define("gmtime", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			data.value = data.value.UTC()
+		}
+		return self, nil
+	})
+	class.define("utc", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			data.value = data.value.UTC()
+		}
+		return self, nil
+	})
+	class.define("getlocal", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			return s.newTimeValue(data.value.In(time.Local)), nil
+		}
+		return Nil, nil
+	})
+	class.define("localtime", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			data.value = data.value.In(time.Local)
+		}
+		return self, nil
+	})
+	class.define("utc_offset", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			_, offset := data.value.Zone()
+			return IntValue(int64(offset)), nil
+		}
+		return Nil, nil
+	})
+	class.define("gmt_offset", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			_, offset := data.value.Zone()
+			return IntValue(int64(offset)), nil
+		}
+		return Nil, nil
+	})
+	class.define("gmtoff", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			_, offset := data.value.Zone()
+			return IntValue(int64(offset)), nil
+		}
+		return Nil, nil
+	})
+	class.define("zone", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if data, ok := timeOf(self); ok {
+			name, _ := data.value.Zone()
+			return StringValue(name), nil
+		}
+		return Nil, nil
+	})
+	for _, day := range []struct {
+		name string
+		day  time.Weekday
+	}{
+		{"sunday?", time.Sunday}, {"monday?", time.Monday}, {"tuesday?", time.Tuesday},
+		{"wednesday?", time.Wednesday}, {"thursday?", time.Thursday},
+		{"friday?", time.Friday}, {"saturday?", time.Saturday},
+	} {
+		day := day
+		class.define(day.name, func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+			if data, ok := timeOf(self); ok {
+				return BoolValue(data.value.Weekday() == day.day), nil
+			}
+			return False, nil
+		})
+	}
+	class.define("==", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		if len(args) != 1 {
+			return False, nil
+		}
+		left, leftOK := timeOf(self)
+		right, rightOK := timeOf(args[0])
+		return BoolValue(leftOK && rightOK && left.value.Equal(right.value)), nil
 	})
 	class.define("strftime", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := timeOf(self)
@@ -158,16 +365,45 @@ func (s *State) installTimeClass() {
 		}
 		return StringValue(strftime(data.value, args[0].String())), nil
 	})
+	timeSecondsArg := func(v Value) (time.Duration, error) {
+		switch v.Kind() {
+		case KindInt:
+			return time.Duration(v.Int()) * time.Second, nil
+		case KindBigInt:
+			bi, _ := v.BigInt()
+			if !bi.IsInt64() {
+				return 0, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "time out of range")}
+			}
+			return time.Duration(bi.Int64()) * time.Second, nil
+		case KindFloat:
+			f := v.Float()
+			if math.IsNaN(f) || math.IsInf(f, 0) {
+				msg := "NaN"
+				if math.IsInf(f, 1) {
+					msg = "Infinity"
+				} else if math.IsInf(f, -1) {
+					msg = "-Infinity"
+				}
+				return 0, &unwindSignal{kind: unwindException, value: newException(s.FloatDomainErrorClass, msg)}
+			}
+			return time.Duration(math.Round(f * 1e9)), nil
+		}
+		if rat, ok := rationalOf(v); ok {
+			f, _ := rat.Float64()
+			return time.Duration(math.Round(f * 1e9)), nil
+		}
+		return 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into time")}
+	}
 	class.define("+", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := timeOf(self)
 		if !ok || len(args) != 1 {
 			return Nil, nil
 		}
-		seconds := args[0].Float()
-		if args[0].Kind() == KindInt {
-			seconds = float64(args[0].Int())
+		d, err := timeSecondsArg(args[0])
+		if err != nil {
+			return Nil, err
 		}
-		return s.newTimeValue(data.value.Add(time.Duration(seconds * float64(time.Second)))), nil
+		return s.newTimeValue(data.value.Add(d)), nil
 	})
 	class.define("-", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := timeOf(self)
@@ -177,11 +413,11 @@ func (s *State) installTimeClass() {
 		if other, ok := timeOf(args[0]); ok {
 			return FloatValue(data.value.Sub(other.value).Seconds()), nil
 		}
-		seconds := args[0].Float()
-		if args[0].Kind() == KindInt {
-			seconds = float64(args[0].Int())
+		d, err := timeSecondsArg(args[0])
+		if err != nil {
+			return Nil, err
 		}
-		return s.newTimeValue(data.value.Add(-time.Duration(seconds * float64(time.Second)))), nil
+		return s.newTimeValue(data.value.Add(-d)), nil
 	})
 	class.define("<=>", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := timeOf(self)

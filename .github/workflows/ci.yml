@@ -39,22 +39,21 @@ jobs:
         with:
           ruby-version: "3.3"
 
-      # The official test manifests target the development tree used locally,
-      # not the 4.0.0 release tag. Keep the test-input checkout pinned.
-      - name: Fetch the mruby development test tree
+      # The official test manifests target the mruby 4.1.1 release tag.
+      - name: Fetch the mruby 4.1.1 test tree
         working-directory: go-mrbvm
         run: |
-          git clone https://github.com/mruby/mruby.git mruby
-          git -C mruby checkout dbab56510f298159ebc04f6159eb91253ba7549e
+          git clone --depth 1 --branch 4.1.1 https://github.com/mruby/mruby.git mruby
 
-      - name: Build mruby 4.0.0 reference
+      - name: Build mruby 4.1.1 reference
         run: |
-          git clone --depth 1 --branch 4.0.0 https://github.com/mruby/mruby.git mruby-4.0.0
-          cd mruby-4.0.0
+          git clone --depth 1 --branch 4.1.1 https://github.com/mruby/mruby.git mruby-4.1.1
+          cd mruby-4.1.1
+          git submodule update --init
           rake
 
-      - name: Add mruby 4.0.0 to PATH
-        run: echo "$GITHUB_WORKSPACE/mruby-4.0.0/build/host/bin" >> "$GITHUB_PATH"
+      - name: Add mruby 4.1.1 to PATH
+        run: echo "$GITHUB_WORKSPACE/mruby-4.1.1/build/host/bin" >> "$GITHUB_PATH"
 
       - name: Vet and test
         working-directory: go-mrbvm

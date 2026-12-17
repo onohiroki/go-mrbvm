@@ -1,4 +1,4 @@
-// Command gomruby runs mruby 4.0.0 bytecode with the pure-Go go-mrbvm VM.
+// Command gomruby runs mruby 4.1.1 bytecode with the pure-Go go-mrbvm VM.
 package main
 
 import (

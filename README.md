@@ -2,12 +2,12 @@
 
 [![CI](https://github.com/onohiroki/go-mrbvm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/onohiroki/go-mrbvm/actions/workflows/ci.yml)
 
-A pure-Go implementation of the mruby 4.0.0 virtual machine.
+A pure-Go implementation of the mruby 4.1.1 virtual machine.
 
 `go-mrbvm` executes **RITE 04.00** bytecode produced by
-[`go-mrbc`](https://github.com/onohiroki/go-mrbc) or by mruby 4.0.0's `mrbc`.
+[`go-mrbc`](https://github.com/onohiroki/go-mrbc) or by mruby 4.1.1's `mrbc`.
 It is the runtime side of the macro-language stack; `go-mrbc` remains the
-compiler and the reference implementation is always C mruby 4.0.0.
+compiler and the reference implementation is always C mruby 4.1.1.
 
 ## Background
 
@@ -125,19 +125,29 @@ coding assistance.
 - `ObjectSpace` (`each_object`, `count_objects`, `memsize_of`,
   `memsize_of_all`), finalizers, and `WeakMap` / `WeakKeyMap`
 - `GC.stat[:live]` reports live VM objects
+- mruby 4.1.1 compatibility: `String#allocate`, `Symbol#name`,
+  `Module#alias_method` returning `self`, `String#bit_*` / `String#bitwise_*`
+  (`mruby-string-bitops`), exact `Complex` arithmetic with `Rational` parts,
+  full ISO `Time` API, `Signal`, `ENV` (OS capability-gated), and `Process`
+  (`Process::Status` / `Process::Tms` / clocks / signals on supported
+  platforms)
 - `cmd/vmcompat` for differential runs against the reference mruby
 - `cmd/mrbtest` plus `testdata/official.txt` for official mruby tests
 
-The shared conformance corpus (53 cases) lives in the sibling `go-mrbc`
+The shared conformance corpus (60 cases) lives in the sibling `go-mrbc`
 repository as the importable `conformance` package. Every case passes with
-bytecode from both `go-mrbc` and the official mruby 4.0.0 `mrbc`.
+bytecode from both `go-mrbc` and the official mruby 4.1.1 `mrbc`.
 
-The VM is tested against the official mruby 4.0.0 core and mrbgem suites.
-The current manifests cover **43 core files** and **39 mrbgem test files**.
-`mruby-eval` passes 45/48 in `eval.rb` (one C-helper skip, two stress cases
-not run) and 14/14 in `binding.rb`. Remaining Regexp exclusions are listed in
-the roadmap; they are constructs the pure-Go `regexp2` engine cannot express,
-such as Onigmo subroutine calls and absent repeaters.
+The VM is tested against the official mruby 4.1.1 core and mrbgem suites.
+The current manifests cover **41 core files** and **50 mrbgem test files**
+(37 gems). `mruby-eval` passes its `eval.rb` and `binding.rb` suites. The
+4.1.1 additions include `mruby-string-bitops`, `mruby-env`, `mruby-signal`,
+`mruby-process` (`Process`, `Process::Status`, `Process::Tms`, clocks),
+`mruby-time`, `mruby-sleep`, `mruby-rational/test/complex.rb`,
+`mruby-string-ext/test/numeric.rb`, and `mruby-bigint/test/bigint.rb`.
+Remaining Regexp exclusions are listed in the roadmap; they include
+constructs the pure-Go `regexp2` engine cannot express, such as subroutine
+calls, absent repeaters, and Unicode property tables.
 
 Design and plan:
 
@@ -166,7 +176,7 @@ Design and plan:
 
 ```text
 Ruby source ──▶ go-mrbc ──▶ RITE 04.00 ──▶ go-mrbvm
-                                      └──▶ mruby 4.0.0 (reference)
+                                      └──▶ mruby 4.1.1 (reference)
 ```
 
 ```text
@@ -190,7 +200,7 @@ The shared contract is deliberately small:
 - instruction encoding/decoding
 - the conformance corpus owned by `go-mrbc` and consumed by both
 
-The released module pins `github.com/onohiroki/go-mrbc` v0.1.1. During
+The released module pins `github.com/onohiroki/go-mrbc` v0.1.2. During
 coordinated development, a working tree may instead use a `replace` for the
 sibling `../go-mrbc` checkout; a published release removes the replace and
 pins a tagged compiler version. The order is described in
@@ -285,7 +295,7 @@ format, path resolution, and embedding without `gomrbpack build`.
 Requirements:
 
 - Go 1.24 or newer
-- mruby 4.0.0 (`mruby`, `mrbc`) for differential tests
+- mruby 4.1.1 (`mruby`, `mrbc`) for differential tests
 
 ```sh
 gofmt -l .

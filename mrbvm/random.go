@@ -8,7 +8,7 @@ import (
 )
 
 // randState is the PCG-XSH-RR generator used by mruby-random. The constants
-// and the seed sequence match mruby 4.0.0 so a seeded script produces the
+// and the seed sequence match mruby 4.1.1 so a seeded script produces the
 // same values as the C implementation.
 type randState struct {
 	state uint64
@@ -290,17 +290,12 @@ func (s *State) randomInteger(rng *randState, max int64, kernel bool) (Value, er
 	if max == 0 {
 		return FloatValue(rng.real()), nil
 	}
-	if max < 0 && !kernel {
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "invalid argument - "+IntValue(max).Inspect())}
-	}
 	limit := uint64(max)
 	if max < 0 {
 		limit = uint64(0) - uint64(max)
 	}
-	if limit > math.MaxUint32 {
-		return IntValue(int64(rng.uniform(limit))), nil
-	}
-	return IntValue(rng.intn(int64(limit))), nil
+	// mruby's random_rand uses one 32-bit draw and a plain modulo.
+	return IntValue(int64(uint64(rng.nextUint32()) % limit)), nil
 }
 
 func (s *State) randomBigInt(rng *randState, value *big.Int, kernel bool) (Value, error) {
@@ -334,11 +329,8 @@ func (s *State) randomRange(rng *randState, data *rangeData) (Value, error) {
 		if !data.exclusive {
 			span++
 		}
-		// mruby's mrb_uint is 32-bit in the reference build, so ordinary
-		// ranges consume one 32-bit draw. Wide spans use the 64-bit path.
-		if span != 0 && span <= math.MaxUint32 {
-			return IntValue(int64(uint64(begin) + uint64(rng.uniform32(uint32(span))))), nil
-		}
+		// mruby 4.1.1's rand_u works on the full 64-bit mrb_uint, so integer
+		// ranges consume a 64-bit draw even for narrow spans.
 		return IntValue(int64(uint64(begin) + rng.uniform(span))), nil
 	}
 	low, ok := randomFloatBound(data.low)

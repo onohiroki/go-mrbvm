@@ -766,6 +766,11 @@ func (s *State) installIntegerLibrary() {
 		gcd := new(big.Int).GCD(nil, nil, absA, absB)
 		quotient := new(big.Int).Quo(new(big.Int).Set(a), gcd)
 		lcm := new(big.Int).Abs(new(big.Int).Mul(quotient, absB))
+		// mruby 4.1.1 promotes to BigInt only when an operand already is a
+		// BigInt; lcm of two fixnum Integers that overflows int64 raises.
+		if self.Kind() != KindBigInt && args[0].Kind() != KindBigInt && !lcm.IsInt64() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "integer overflow in lcm")}
+		}
 		return normalizedBigInt(lcm), nil
 	})
 	class.define("to_s", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -814,9 +819,7 @@ func (s *State) installIntegerLibrary() {
 		}
 		return FloatValue(float64(self.Int())), nil
 	})
-	class.define("chr", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		return StringValue(string(rune(self.Int()))), nil
-	})
+	class.define("chr", s.integerChrMethod)
 	class.classMethods["__ensure"] = &method{owner: class, name: "__ensure", native: s.integerEnsureMethod}
 }
 
@@ -966,6 +969,9 @@ func (s *State) installObjectLibrary() {
 	})
 	s.SymbolClass.define("to_s", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return StringValue(self.String()), nil
+	})
+	s.SymbolClass.define("name", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		return frozenString(self.String()), nil
 	})
 	s.SymbolClass.define("inspect", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return StringValue(":" + self.String()), nil
@@ -3689,32 +3695,93 @@ func parseRubyFloat(text string) float64 {
 func globMatch(pattern, text string) bool {
 	p := []rune(pattern)
 	t := []rune(text)
-	pi, ti := 0, 0
-	star, match := -1, 0
-	for ti < len(t) {
-		if pi < len(p) && (p[pi] == '?' || p[pi] == t[ti]) {
-			pi++
-			ti++
-			continue
+	type key struct{ pi, ti int }
+	type result struct{ matched bool }
+	memo := make(map[key]result)
+	var match func(pi, ti int) bool
+	match = func(pi, ti int) bool {
+		if pi == len(p) {
+			return ti == len(t)
 		}
-		if pi < len(p) && p[pi] == '*' {
-			star = pi
-			match = ti
-			pi++
-			continue
+		if r, ok := memo[key{pi, ti}]; ok {
+			return r.matched
 		}
-		if star >= 0 {
-			pi = star + 1
-			match++
-			ti = match
-			continue
+		matched := false
+		switch p[pi] {
+		case '*':
+			for next := pi; next < len(p) && p[next] == '*'; next++ {
+				pi = next
+			}
+			if match(pi+1, ti) {
+				matched = true
+			} else if ti < len(t) && match(pi, ti+1) {
+				matched = true
+			}
+		case '?':
+			matched = ti < len(t) && match(pi+1, ti+1)
+		case '[':
+			if ti < len(t) {
+				if ok, next, valid := globClassMatch(p, pi, t[ti]); valid {
+					matched = ok && match(next, ti+1)
+				} else {
+					matched = t[ti] == '[' && match(pi+1, ti+1)
+				}
+			}
+		case '\\':
+			if pi+1 < len(p) {
+				matched = ti < len(t) && p[pi+1] == t[ti] && match(pi+2, ti+1)
+			} else {
+				matched = ti < len(t) && t[ti] == '\\' && match(pi+1, ti+1)
+			}
+		default:
+			matched = ti < len(t) && p[pi] == t[ti] && match(pi+1, ti+1)
 		}
-		return false
+		memo[key{pi, ti}] = result{matched: matched}
+		return matched
 	}
-	for pi < len(p) && p[pi] == '*' {
-		pi++
+	return match(0, 0)
+}
+
+func globClassMatch(pattern []rune, start int, ch rune) (matched bool, next int, valid bool) {
+	i := start + 1
+	negate := false
+	if i < len(pattern) && (pattern[i] == '!' || pattern[i] == '^') {
+		negate = true
+		i++
 	}
-	return pi == len(p)
+	matched = false
+	first := true
+	for i < len(pattern) {
+		if pattern[i] == ']' && !first {
+			i++
+			if negate {
+				matched = !matched
+			}
+			return matched, i, true
+		}
+		first = false
+		lo := pattern[i]
+		if lo == '\\' && i+1 < len(pattern) {
+			i++
+			lo = pattern[i]
+		}
+		i++
+		if i+1 < len(pattern) && pattern[i] == '-' && pattern[i+1] != ']' {
+			i++
+			hi := pattern[i]
+			if hi == '\\' && i+1 < len(pattern) {
+				i++
+				hi = pattern[i]
+			}
+			i++
+			if ch >= lo && ch <= hi {
+				matched = true
+			}
+		} else if ch == lo {
+			matched = true
+		}
+	}
+	return false, start, false
 }
 
 func expandStringReplacement(replacement, match, pre, post string) string {
@@ -3793,4 +3860,48 @@ func (s *State) objectInspectMethod(ctx context.Context, self Value, args []Valu
 		}
 	}
 	return StringValue(text + ">"), nil
+}
+
+func (s *State) integerChrMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	if len(args) > 1 {
+		return Nil, argumentCountError(s, len(args), "0..1")
+	}
+	if !kw.IsNil() {
+		if data, ok := hashDataOf(kw); ok && len(data.entries) > 0 {
+			return Nil, argumentCountError(s, len(args), "0..1")
+		}
+	}
+	value := self.Int()
+	if self.Kind() == KindBigInt {
+		integer, _ := self.BigInt()
+		if !integer.IsInt64() {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "integer out of range")}
+		}
+		value = integer.Int64()
+	}
+	binary := true
+	if len(args) == 1 {
+		if args[0].Kind() != KindString {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion of "+s.classOf(args[0]).name+" into String")}
+		}
+		name := strings.ToUpper(args[0].String())
+		switch name {
+		case "ASCII-8BIT", "BINARY":
+			binary = true
+		case "UTF-8":
+			binary = false
+		default:
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "unknown encoding name - "+args[0].String())}
+		}
+	}
+	if binary {
+		if value < 0 || value > 255 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "chr out of range")}
+		}
+		return BinaryStringValue(string([]byte{byte(value)})), nil
+	}
+	if value < 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "chr out of range")}
+	}
+	return StringValue(string(rune(value))), nil
 }

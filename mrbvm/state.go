@@ -161,6 +161,12 @@ type State struct {
 	LoadErrorClass              *Class
 	SyntaxErrorClass            *Class
 	SystemStackErrorClass       *Class
+	SystemCallErrorClass        *Class
+	ErrnoModule                 *Class
+	errnoClasses                map[int64]*Class
+	ProcessModule               *Class
+	ProcessStatusClass          *Class
+	ProcessTmsClass             *Class
 
 	TopSelf Value
 
@@ -297,6 +303,7 @@ func New(opts Options) *State {
 		s.maxDepth = 200
 	}
 	s.globals["$LOAD_PATH"] = stringArrayValue(s.loadPaths)
+	s.globals["$~"] = Nil
 	s.programs = make(map[*Irep]*irepProgram)
 	if opts.MaxOutputBytes > 0 {
 		s.outputBudget = &outputBudget{remaining: opts.MaxOutputBytes}
@@ -380,6 +387,13 @@ func New(opts Options) *State {
 	s.LoadErrorClass = newClass("LoadError", s.ScriptErrorClass)
 	s.SyntaxErrorClass = newClass("SyntaxError", s.ScriptErrorClass)
 	s.SystemStackErrorClass = newClass("SystemStackError", s.ExceptionClass)
+	s.SystemCallErrorClass = newClass("SystemCallError", s.StandardErrorClass)
+	s.ErrnoModule = newClass("Errno", nil)
+	s.ErrnoModule.isModule = true
+	s.ProcessModule = newClass("Process", nil)
+	s.ProcessModule.isModule = true
+	s.ProcessStatusClass = newClass("Process::Status", s.ObjectClass)
+	s.errnoClasses = make(map[int64]*Class)
 
 	for _, class := range []*Class{
 		s.BasicObjectClass, s.ObjectClass, s.ModuleClass, s.ClassClass,
@@ -398,7 +412,8 @@ func New(opts Options) *State {
 		s.FrozenErrorClass,
 		s.SecurityErrorClass, s.IOErrorClass, s.FiberErrorClass,
 		s.RegexpErrorClass, s.ScriptErrorClass, s.SyntaxErrorClass,
-		s.SystemStackErrorClass,
+		s.SystemStackErrorClass, s.SystemCallErrorClass, s.ErrnoModule,
+		s.ProcessModule, s.ProcessStatusClass,
 	} {
 		s.ensureClassObject(class)
 	}
@@ -418,6 +433,15 @@ func New(opts Options) *State {
 		}
 		if class == s.MatchDataClass || s.classIsSubclass(class, s.MatchDataClass) {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'allocate' for Class")}
+		}
+		if s.classIsSubclass(class, s.StringClass) {
+			return Value{kind: KindString, obj: &Object{class: class, data: &stringData{}}}, nil
+		}
+		if s.classIsSubclass(class, s.ArrayClass) {
+			return ObjectValue(&Object{class: class, data: &arrayData{}}), nil
+		}
+		if s.classIsSubclass(class, s.HashClass) {
+			return ObjectValue(&Object{class: class, data: &hashData{}}), nil
 		}
 		return ObjectValue(&Object{class: class}), nil
 	})
@@ -1049,6 +1073,9 @@ func New(opts Options) *State {
 		"LoadError":              s.LoadErrorClass,
 		"SyntaxError":            s.SyntaxErrorClass,
 		"SystemStackError":       s.SystemStackErrorClass,
+		"SystemCallError":        s.SystemCallErrorClass,
+		"Errno":                  s.ErrnoModule,
+		"Process":                s.ProcessModule,
 	} {
 		value := s.classValue(class)
 		s.constants[name] = value
@@ -1057,9 +1084,15 @@ func New(opts Options) *State {
 
 	s.FloatClass.constants["INFINITY"] = FloatValue(math.Inf(1))
 	s.FloatClass.constants["NAN"] = FloatValue(math.NaN())
-	s.constants["MRUBY_VERSION"] = frozenString("4.0.0")
+	s.constants["RUBY_VERSION"] = frozenString("4.1")
+	s.constants["RUBY_ENGINE_VERSION"] = frozenString("4.1.1")
+	s.constants["MRUBY_VERSION"] = frozenString("4.1.1")
+	s.constants["MRUBY_RELEASE_NO"] = IntValue(40101)
+	s.constants["MRUBY_RELEASE_DATE"] = frozenString("2026-12-10")
 	s.constants["MRUBY_REVISION"] = frozenString("HEAD")
 	s.constants["MRUBY_PLATFORM"] = frozenString(runtime.GOARCH + "-" + runtime.GOOS)
+	s.constants["MRUBY_DESCRIPTION"] = frozenString("mruby 4.1.1 (2026-12-10)")
+	s.constants["MRUBY_COPYRIGHT"] = frozenString("mruby - Copyright (c) 2010-2026 mruby developers")
 	s.TopSelf = ObjectValue(&Object{class: s.ObjectClass})
 	s.ObjectClass.define("puts", s.kernelPuts)
 	s.ObjectClass.define("print", s.kernelPrint)
@@ -1265,6 +1298,10 @@ func New(opts Options) *State {
 	s.installImmediateLibrary()
 	s.installCoreLibrary()
 	s.installTimeClass()
+	s.installEnvLibrary()
+	s.installSignalLibrary()
+	s.installErrnoLibrary()
+	s.installProcessLibrary()
 	s.installJSONModule()
 	s.installGCLibrary()
 	s.installObjectSpaceLibrary()
@@ -1275,11 +1312,13 @@ func New(opts Options) *State {
 	s.installRegexpClass()
 	s.installMatchDataClass()
 	s.installStringRegexpLibrary()
+	s.installStringBitopsLibrary()
 	s.installFiberClass()
 	s.installFiberStorage()
 	s.installEvalLibrary()
 	s.installNumericOperatorMethods()
 	s.installMetaprogLibrary()
+	s.installDefinedHelpers()
 	s.installBacktraceLibrary()
 	s.installKernelModuleFunctions()
 	s.installMethodClasses()
@@ -2107,6 +2146,9 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 	if class == s.BindingClass {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
 	}
+	if s.ProcessStatusClass != nil && s.classIsSubclass(class, s.ProcessStatusClass) {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
+	}
 	if class.singletonOf != nil || class.isSingleton {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't create instance of singleton class")}
 	}
@@ -2226,7 +2268,7 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 		if len(args) > 0 {
 			value = args[0].ToS()
 		}
-		instance = ObjectValue(&Object{class: class, data: &stringData{raw: value}})
+		instance = Value{kind: KindString, obj: &Object{class: class, data: &stringData{raw: value}}}
 	case s.classIsSubclass(class, s.ExceptionClass):
 		message := ""
 		if len(args) > 0 {
@@ -2307,7 +2349,7 @@ func (s *State) classAliasMethod(ctx context.Context, self Value, args []Value, 
 		class.singletonOf.classMethods[newName] = m
 		s.noteOperatorDefinition(newName)
 		s.noteOperatorDefinition(oldName)
-		return SymbolValue(newName), nil
+		return self, nil
 	}
 	m, ok := class.lookup(oldName)
 	if !ok {
@@ -2325,7 +2367,7 @@ func (s *State) classAliasMethod(ctx context.Context, self Value, args []Value, 
 	}
 	s.noteOperatorDefinition(newName)
 	s.noteOperatorDefinition(oldName)
-	return SymbolValue(newName), nil
+	return self, nil
 }
 
 func argumentCountError(s *State, given int, expected string) error {
@@ -4085,6 +4127,8 @@ func (s *State) objectDupMethod(ctx context.Context, self Value, args []Value, k
 		}
 	case *rangeData:
 		duplicate = RangeValue(data.low, data.high, data.exclusive)
+	case *timeData:
+		duplicate = s.newTimeValue(data.value)
 	case *exceptionData:
 		copyData := *data
 		copyData.backtrace = append([]string(nil), data.backtrace...)
@@ -4105,12 +4149,9 @@ func (s *State) objectDupMethod(ctx context.Context, self Value, args []Value, k
 		copyData.env = copyEnvironmentChain(data.env)
 		duplicate = ObjectValue(&Object{class: self.obj.class, data: &copyData})
 	case *matchData:
-		copyData := *data
-		copyData.groups = append([]string(nil), data.groups...)
-		copyData.matched = append([]bool(nil), data.matched...)
-		copyData.indices = append([]int(nil), data.indices...)
-		copyData.names = append([]string(nil), data.names...)
-		duplicate = ObjectValue(&Object{class: self.obj.class, data: &copyData})
+		// MatchData#dup leaves the copy without match data; inspect still
+		// answers about the object while the other readers raise.
+		duplicate = ObjectValue(&Object{class: self.obj.class})
 	default:
 		duplicate = ObjectValue(&Object{class: self.obj.class})
 	}
@@ -4589,6 +4630,9 @@ func (s *State) captureBacktrace() []string {
 				file = "unknown"
 			}
 			frame.lineText = file + ":" + strconv.Itoa(frame.line)
+			if frame.method != "" {
+				frame.lineText += ":in " + frame.method
+			}
 			frame.lineTextFor = frame.line
 		}
 		lines = append(lines, frame.lineText)

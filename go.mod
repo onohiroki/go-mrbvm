@@ -13,3 +13,5 @@ require (
 	github.com/danielgatis/go-ruby-prism v1.3.0 // indirect
 	github.com/tetratelabs/wazero v1.9.0 // indirect
 )
+
+replace github.com/onohiroki/go-mrbc => ../go-mrbc

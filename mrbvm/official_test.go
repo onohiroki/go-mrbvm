@@ -13,7 +13,7 @@ import (
 	"github.com/onohiroki/go-mrbvm/sandbox"
 )
 
-// TestOfficialSubset runs the mruby 4.0.0 core tests that go-mrbvm currently
+// TestOfficialSubset runs the mruby 4.1.1 core tests that go-mrbvm currently
 // passes. The mruby checkout is a development reference and may be absent, in
 // which case the test is skipped.
 func TestOfficialSubset(t *testing.T) {
@@ -116,6 +116,23 @@ func testPrelude(assertSource string) string {
 	program.WriteString("module Mrbtest\n")
 	program.WriteString("  FLOAT_TOLERANCE = 1e-10\n")
 	program.WriteString("  def self.nofree_cstr?; true; end\n")
+	program.WriteString("end\n")
+	program.WriteString("module ProcessStatusTest\n")
+	program.WriteString("  def self.build(pid, raw, cls = Process::Status); obj = cls.allocate; obj.__send__(:initialize, pid, raw); obj; end\n")
+	program.WriteString("end\n")
+	program.WriteString("module ProcessClockTest\n")
+	program.WriteString("  def self.fits?(decimal); true; end\n")
+	program.WriteString("  def self.convert(sec, nsec, unit); seconds = sec.to_i; nanos = nsec.to_i; case unit; when :second then seconds; when :millisecond then seconds * 1000 + nanos / 1000000; when :microsecond then seconds * 1000000 + nanos / 1000; when :nanosecond then seconds * 1000000000 + nanos; when :float_second then seconds.to_f + nanos / 1000000000.0; when :float_millisecond then seconds.to_f * 1000.0 + nanos / 1000000.0; when :float_microsecond then seconds.to_f * 1000000.0 + nanos / 1000.0; else raise ArgumentError; end; end\n")
+	program.WriteString("end\n")
+	program.WriteString("module ProcessTestUtil\n")
+	program.WriteString("  def self.float?; true; end\n")
+	program.WriteString("  def self.windows?; false; end\n")
+	program.WriteString("  def self.child_reason; \"IO.popen is not available\"; end\n")
+	program.WriteString("  def self.clocks; [Process::CLOCK_REALTIME, Process::CLOCK_MONOTONIC, Process::CLOCK_PROCESS_CPUTIME_ID, Process::CLOCK_THREAD_CPUTIME_ID]; end\n")
+	program.WriteString("  def self.clock?(id); Process.clock_gettime(id, :second); true; rescue Errno::EINVAL; false; end\n")
+	program.WriteString("  def self.fits?(id, unit); Process.clock_gettime(id, unit); true; rescue RangeError; false; end\n")
+	program.WriteString("  def self.convert(sec, nsec, unit); ProcessClockTest.convert(sec, nsec, unit).to_s; rescue RangeError; nil; end\n")
+	program.WriteString("  def self.status(pid, raw, cls = Process::Status); ProcessStatusTest.build(pid, raw, cls); end\n")
 	program.WriteString("end\n")
 	program.WriteString("class TestNotImplement\n")
 	program.WriteString("  __define_notimplement__ :gone\n")

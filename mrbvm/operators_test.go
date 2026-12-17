@@ -11,7 +11,7 @@ import (
 
 // TestOperatorRedefinition pins the CRuby and mruby-development-tree
 // behavior: replacing Integer#+ and friends must reach the opcode fast paths,
-// including += / -=, identity equality, and Array#index. mruby 4.0.0's
+// including += / -=, identity equality, and Array#index. mruby 4.1.1's
 // OP_ADD family ignores the redefinition; the development tree fixed that.
 func TestOperatorRedefinition(t *testing.T) {
 	source := `class Integer

@@ -172,7 +172,11 @@ func (s *State) procParametersMethod(ctx context.Context, self Value, args []Val
 	parameters := procParameters(data)
 	values := make([]Value, len(parameters))
 	for i, parameter := range parameters {
-		values[i] = ArrayValue([]Value{SymbolValue(parameter.kind), SymbolValue(parameter.name)})
+		entry := []Value{SymbolValue(parameter.kind)}
+		if parameter.name != "" {
+			entry = append(entry, SymbolValue(parameter.name))
+		}
+		values[i] = ArrayValue(entry)
 	}
 	return ArrayValue(values), nil
 }

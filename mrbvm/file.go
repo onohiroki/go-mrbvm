@@ -21,6 +21,9 @@ type fileData struct {
 
 func (s *State) installFileLibrary() {
 	fileClass := s.FileClass
+	if _, exists := fileClass.constants["ALT_SEPARATOR"]; !exists {
+		fileClass.constants["ALT_SEPARATOR"] = Nil
+	}
 	fileClass.classMethods["read"] = &method{owner: fileClass, name: "read", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.read expects a path")}

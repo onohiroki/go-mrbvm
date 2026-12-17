@@ -5,7 +5,7 @@
 [implementation-plan.ja.md](implementation-plan.ja.md)、設計は
 [architecture.md](architecture.md) を参照。
 
-最終更新: 2026-11-30
+最終更新: 2026-12-17
 
 ## 1. 現状
 
@@ -17,12 +17,12 @@
   - 特異クラス、`class_eval` / `alias_method` / `remove_method`
   - 例外、ensure、非局所制御、パターンマッチ
   - `cmd/vmcompat` / `cmd/mrbtest`
-  - 共有 conformance **53 ケース**が `go-mrbc` と本家 `mrbc` の
+  - 共有 conformance **60 ケース**が `go-mrbc` と本家 `mrbc` の
     両方で成功（`go-mrbc/conformance` パッケージを共有）
   - `Integer` / `Float` の演算子メソッド層、`send` / alias /
     リフレクション、再定義時の opcode フォールバック
-  - 公式テスト **43 ファイル**が成功（`testdata/official.txt`）
-  - mrbgem テスト **23 スイート / 39 ファイル**が成功（`testdata/official-gems.txt`）
+  - 公式テスト **41 ファイル**が成功（`testdata/official.txt`、mruby 4.1.1 タグ基準）
+  - mrbgem テスト **50 ファイル / 37 gem** が成功（`testdata/official-gems.txt`）
   - 言語意味論 L0–L4 完了（Symbol/Proc/Array/Hash/String/Enumerable/
     Enumerator/Kernel/メタプログラミング/Method/Rational/Complex/
     Regexp/Fiber/eval 基盤）
@@ -34,7 +34,7 @@
 
 ## 2. 基本方針
 
-1. **C mruby 4.0.0 を常に正とする**
+1. **C mruby 4.1.1 を常に正とする**
    - `cmd/vmcompat` で stdout / exit status を比較する。
    - ただし既知の参照バグ（NaN の自己等価、負の即値、rescue 内 `next`）は
      CRuby と mruby 開発ツリーの挙動を正とし、共有コーパスには入れない。
@@ -361,9 +361,9 @@
 
 - GC 内部
 - `env` / `gc` / `range` の GC テスト、`sysfail` / `vformat` の C gem ヘルパ
-- `codegen` / `syntax` の 4.0.0 以降の構文
+- `codegen` / `syntax` の 4.1.1 時点で未対応の構文
 
-conformance は 53 ケースに拡大（`go-mrbc` の `conformance` パッケージで共有）。除外しているのは mruby GC 内部と C テスト gem ヘルパ、4.0.0 以降の構文のみ。
+conformance は 60 ケースに拡大（`go-mrbc` の `conformance` パッケージで共有）。除外しているのは mruby GC 内部と C テスト gem ヘルパ、4.1.1 時点で未対応の構文のみ。
 
 ### 4.15 言語意味論 L0–L4（2026-11-23）
 
@@ -471,7 +471,7 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
 
 ### 4.18 Random / seeded rand（2026-11-29）
 
-- `Random`（PCG-XSH-RR、C mruby 4.0.0 と同じ系列）
+- `Random`（PCG-XSH-RR、C mruby 4.1.1 と同じ系列）
 - `Random.new` / `Random#rand` / `Random#srand` / `Random#bytes`
 - `Kernel#rand` / `Kernel#srand`、`Random.rand` / `Random.srand` /
   `Random.bytes`
@@ -514,6 +514,65 @@ possessive quantifier、`\R` / `\h` / `\H`、`\u{...}`、POSIX bracket、
   - `MaxMemory` は live VM object の shallow size 合計で判定（Go heap 全体は見ない）
   - `mruby-os-memsize` は C の `__memsize_*` ヘルパ依存のため manifest 外
 
+### 4.20 mruby 4.1.1 追従（2026-12-17）
+
+- 参照 mruby / テスト入力を **4.1.1 タグ**へ固定
+  - CI の参照ビルドとテスト用チェックアウトを 4.1.1 に更新
+  - 開発ツリー `dbab56510` 専用だったテストをマニフェストから外し、
+    4.1.1 に存在するテストだけを対象にした
+- mruby 4.1.1 で変わった VM 挙動の修正
+  - `String.allocate` が空文字列として振る舞う
+  - `Symbol#name`、`Module#alias_method` の戻り値 (`self`)
+  - `undef_method` 後の再定義と `BasicObject#super`
+  - `MatchData#dup` の inspect、`pack("U")` の範囲チェック
+  - eval 内の番号付き引数 `_1`、パターン深さ制限、backtrace のメソッド名
+  - `Class#allocate` の String/Array/Hash サポート
+  - `defined?` の実行時ヘルパ（`Kernel#__defined_method?` /
+    `__defined_ivar?` / `__defined_const?` / `__defined_const_path?` /
+    `__defined_gvar?` / `__defined_cvar?` / `__defined_yield?` /
+    `__defined_super?`）を追加
+  - `Float#to_s` を最短往復表現（指数 15 以上/-4 未満で指数表記）にし、
+    `sprintf` の浮動小数点丸めを round-half-even に揃えた
+  - 固定長 Integer 同士の `Integer#lcm` オーバーフローを `RangeError` にし、
+    `Random#rand` の 4.1.1 の抽選・整数 Range の 64-bit 抽選に追従
+  - `Proc#parameters` / `Method#parameters` で無名パラメータの名前を省略
+  - バージョン定数を 4.1.1（`MRUBY_VERSION`, `RUBY_VERSION="4.1"`,
+    `MRUBY_RELEASE_NO=40101` 等）に更新
+- 4.1.1 の公式テスト追加
+  - `mruby-string-bitops` をネイティブ実装
+  - `mruby-rational/test/complex.rb` の厳密 Complex 演算・表示
+    （complex division, Rational 部, `to_r`）
+  - `mruby-time` の ISO テスト一式（`Time.at`、`utc`/`local`、
+    `asctime`、`nsec`、曜日メソッド等）
+  - `mruby-string-ext/test/numeric.rb`（`Integer#chr` の encoding）
+  - `mruby-env` の `ENV`（capability `os` で保護）
+  - `mruby-signal` の `Signal.signame` / `Signal.list`
+  - `mruby-process` の `Process` / `Process::Status` / `Process::Tms` /
+    clock API / kill / wait と、`SystemCallError`・`Errno` 基本クラス
+    （プロセステスト用の C ヘルパ相当は Go テスト prelude の互換ヘルパ）
+  - `mruby-sleep/test/sleep_test.rb`
+  - `mruby-bigint/test/bigint.rb`（33/33: `Integer#divmod`、`Integer#pow(e,m)`、
+    `Integer#remainder`、BigInt の floor 除算）
+  - 公式テスト prelude の `ProcessStatusTest` / `ProcessClockTest` /
+    `ProcessTestUtil` 互換ヘルパ
+- 埋め込み mrblib バイトコードを 4.1.1 のソースから再生成
+  - `mrblib.mrb`, `enum_chain.mrb`, `enum_lazy.mrb`, `numeric_ext.mrb`
+  - `mrblib_embed.go` の説明を 4.1.1 に更新
+- 見送り・除外
+  - 4.1.1 には存在しない開発ツリー専用テスト
+    (`autoload.rb`, `shareable_constant.rb`, `mruby-coerce`,
+    `mruby-exit`, ObjectSpace finalizer / weakmap, master 専用 regexp)
+    は 4.1.1 の公式マニフェストから外した
+  - `mruby-regexp` の新規 9 suite（`ascii_case`, `ascii_ctype`,
+    `backref_scope`, `backtracking_stack`, `regexp_call`,
+    `regexp_syntax`, `regexp_utf8`, `unicode_case`, `unicode_ctype`）は
+    `regexp2` では未対応の構文・Unicode 属性・byte 単位挙動が多いため
+    引き続き除外
+  - `mruby-catch`, `mruby-cmath`, `mruby-benchmark`,
+    `mruby-binding`, host I/O 系 gem、C ヘルパ依存 suite は今回の
+    マニフェスト外
+  - `mruby-range-ext` は core との `Range#last` 仕様差が残るため除外
+
 ## 5. 品質ゲート
 
 各コミットで必ず実行する。
@@ -548,7 +607,7 @@ go run ./cmd/mrbtest -manifest testdata/official-gems.txt
 ## 7. マイルストーン目安
 
 - **VM-4a**: `t/array.rb` 完了（2026-11-22）、conformance 38
-- **VM-4b**: 公式テスト 43 ファイル、mrbgem 39 ファイル（達成）
+- **VM-4b**: mruby 4.1.1 基準で公式テスト 41 ファイル、mrbgem 50 ファイル（達成）
 - **VM-4c**: backtrace / reflection / exception 系テスト（達成、高度な cause 連鎖は継続）
 - **VM-5**: ホスト API とサンドボックス（達成）
 - **VM-6**: `gomirb` / Time / JSON / IO / Regexp / Fiber / 履歴・補完 / 言語意味論 L0–L4 完了、デバッガと残りの gem suite が残り

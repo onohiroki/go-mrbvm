@@ -176,7 +176,32 @@ func (s *State) evalString(ctx context.Context, source, filename string, line in
 	if line < 1 {
 		line = 1
 	}
-	names, values := evalVisibleLocals(scope.env)
+	rawNames, rawValues := evalVisibleLocals(scope.env)
+	// Numbered block parameters (_1.._9) cannot be assigned in the prefix
+	// that seeds Prism's local table. Expose them under ordinary local names
+	// and rewrite references in the evaluated source instead.
+	var numbered [10]bool
+	names := make([]string, 0, len(rawNames))
+	values := make(map[string]Value, len(rawValues))
+	for _, name := range rawNames {
+		value, ok := rawValues[name]
+		if ok && len(name) == 2 && name[0] == '_' && name[1] >= '1' && name[1] <= '9' {
+			digit := int(name[1] - '0')
+			numbered[digit] = true
+			temp := fmt.Sprintf("__mrbvm_num%d", digit)
+			names = append(names, temp)
+			values[temp] = value
+			continue
+		}
+		names = append(names, name)
+		if ok {
+			values[name] = value
+		}
+	}
+	source = rewriteNumberedEvalSource(source, numbered)
+	if evalSourcePatternTooDeep(source) {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.SyntaxErrorClass, "too complex pattern")}
+	}
 	// Prism decides what a bare name means while it parses, and it has no
 	// API here for seeding its local table. A self-assignment prefix makes
 	// every caller local known without changing the value that is injected
@@ -905,4 +930,119 @@ func (s *State) bindingLocalVariableDefinedMethod(ctx context.Context, self Valu
 	}
 	_, _, found := findEvalLocal(data.env, name)
 	return BoolValue(found), nil
+}
+
+// rewriteNumberedEvalSource replaces references to a numbered block
+// parameter with a normal local name so the Prism-backed compiler can see
+// it as a local when the source is evaluated.
+func rewriteNumberedEvalSource(source string, present [10]bool) string {
+	any := false
+	for i := 1; i <= 9; i++ {
+		if present[i] {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return source
+	}
+	var out strings.Builder
+	out.Grow(len(source) + 16)
+	for i := 0; i < len(source); {
+		c := source[i]
+		if c == '#' {
+			j := i
+			for j < len(source) && source[j] != '\n' {
+				j++
+			}
+			out.WriteString(source[i:j])
+			i = j
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote := c
+			out.WriteByte(c)
+			i++
+			for i < len(source) {
+				out.WriteByte(source[i])
+				if source[i] == '\\' && i+1 < len(source) {
+					i++
+					out.WriteByte(source[i])
+					i++
+					continue
+				}
+				if source[i] == quote {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if isIdentByte(c) {
+			j := i + 1
+			for j < len(source) && isIdentByte(source[j]) {
+				j++
+			}
+			token := source[i:j]
+			if len(token) == 2 && token[0] == '_' && token[1] >= '1' && token[1] <= '9' {
+				digit := int(token[1] - '0')
+				if present[digit] {
+					fmt.Fprintf(&out, "__mrbvm_num%d", digit)
+					i = j
+					continue
+				}
+			}
+			out.WriteString(token)
+			i = j
+			continue
+		}
+		out.WriteByte(c)
+		i++
+	}
+	return out.String()
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// evalSourcePatternTooDeep mirrors the compiler's pattern nesting limit for
+// evaluated source. go-mrbc reports most over-deep syntax itself, but a long
+// chain of rightward pattern matches is accepted there and would otherwise
+// fail at run time on the first contract instead of as a SyntaxError.
+func evalSourcePatternTooDeep(source string) bool {
+	arrows := 0
+	for i := 0; i+1 < len(source); i++ {
+		c := source[i]
+		if c == '#' {
+			for i < len(source) && source[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote := c
+			i++
+			for i < len(source) {
+				if source[i] == '\\' && i+1 < len(source) {
+					i += 2
+					continue
+				}
+				if source[i] == quote {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if c == '=' && source[i+1] == '>' {
+			arrows++
+			if arrows > 256 {
+				return true
+			}
+			i++
+		}
+	}
+	return false
 }

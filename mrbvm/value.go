@@ -206,8 +206,9 @@ func (v Value) Int() int64 { return int64(v.bits) }
 // Float returns the float payload.
 func (v Value) Float() float64 { return math.Float64frombits(v.bits) }
 
-// formatFloat renders a float the way mruby does: 15 significant digits,
-// "Infinity"/"-Infinity"/"NaN", and always with a visible decimal point.
+// formatFloat renders a float the way mruby 4.1.1 does: the shortest
+// round-tripping decimal, exponential form outside [-4, 15), and always with a
+// visible decimal point.
 func formatFloat(value float64) string {
 	if math.IsInf(value, 1) {
 		return "Infinity"
@@ -218,7 +219,24 @@ func formatFloat(value float64) string {
 	if math.IsNaN(value) {
 		return "NaN"
 	}
-	text := strconv.FormatFloat(value, 'g', 15, 64)
+	text := strconv.FormatFloat(value, 'g', -1, 64)
+	// Go's shortest 'g' switches to exponential notation at exponent >= 6
+	// rather than mruby's threshold of 15, so choose the form explicitly.
+	if value != 0 {
+		exp := int(math.Floor(math.Log10(math.Abs(value))))
+		eText := strconv.FormatFloat(value, 'e', -1, 64)
+		if idx := strings.IndexByte(eText, 'e'); idx >= 0 {
+			parsedExp, err := strconv.Atoi(eText[idx+1:])
+			if err == nil {
+				exp = parsedExp
+			}
+		}
+		if exp < -4 || exp >= 15 {
+			text = eText
+		} else {
+			text = strconv.FormatFloat(value, 'f', -1, 64)
+		}
+	}
 	for i := 0; i < len(text); i++ {
 		if text[i] == '.' {
 			return text

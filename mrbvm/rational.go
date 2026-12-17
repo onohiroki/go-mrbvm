@@ -36,6 +36,15 @@ func (s *State) rationalValue(r *big.Rat) Value {
 	return value
 }
 
+// rationalCanonicalValue folds an exact rational with denominator 1 back to
+// an Integer, as mruby's exact Complex division does for its parts.
+func (s *State) rationalCanonicalValue(r *big.Rat) Value {
+	if r.IsInt() {
+		return intValueFromBig(new(big.Int).Set(r.Num()))
+	}
+	return s.rationalValue(r)
+}
+
 func exactRat(value Value) (*big.Rat, bool) {
 	switch value.Kind() {
 	case KindInt:

@@ -26,7 +26,7 @@ p [Random.new(123).rand, Random.new(123).rand(10), Random.new(123).rand(1..6)]
 r = Random.new(10)
 p [r.bytes(8).bytesize, r.bytes(8) != r.bytes(8)]
 `
-	want := "[0.949523358605802, 2, 3]\n[8, true]\n"
+	want := "[0.9495233586058021, 2, 4]\n[8, true]\n"
 	if got := runRandomSource(t, source, false); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}

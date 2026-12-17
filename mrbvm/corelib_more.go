@@ -767,16 +767,24 @@ func (s *State) installAdvancedIntegerLibrary() {
 		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
 		}
-		if args[0].Kind() != KindInt {
-			if res, handled, err := s.tryCoerce(ctx, self, args[0], "divmod"); handled {
+		arg := args[0]
+		if arg.Kind() != KindInt && arg.Kind() != KindBigInt {
+			if res, handled, err := s.tryCoerce(ctx, self, arg, "divmod"); handled {
 				return res, err
 			}
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "divmod expects an integer")}
 		}
-		divisor := args[0].Int()
-		quotient := floorDiv(self.Int(), divisor)
-		remainder := self.Int() - quotient*divisor
-		return ArrayValue([]Value{IntValue(quotient), IntValue(remainder)}), nil
+		a, _ := integerBig(self)
+		b, _ := integerBig(arg)
+		if b.Sign() == 0 {
+			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
+		}
+		q, r := new(big.Int).QuoRem(a, b, new(big.Int))
+		if r.Sign() != 0 && (r.Sign() < 0) != (b.Sign() < 0) {
+			q.Sub(q, big.NewInt(1))
+			r.Sub(a, new(big.Int).Mul(q, b))
+		}
+		return ArrayValue([]Value{normalizedBigInt(q), normalizedBigInt(r)}), nil
 	})
 	class.define("fdiv", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
@@ -875,16 +883,15 @@ func (s *State) installAdvancedIntegerLibrary() {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "remainder expects one argument")}
 		}
 		arg := args[0]
-		if arg.Kind() == KindInt {
-			b := arg.Int()
-			if b == 0 {
+		if arg.Kind() == KindInt || arg.Kind() == KindBigInt {
+			a, _ := integerBig(self)
+			b, _ := integerBig(arg)
+			if b.Sign() == 0 {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
 			}
-			a := self.Int()
-			if a == math.MinInt64 && b == -1 {
-				return IntValue(0), nil
-			}
-			return IntValue(a % b), nil
+			q := new(big.Int).Quo(a, b)
+			r := new(big.Int).Sub(a, new(big.Int).Mul(q, b))
+			return normalizedBigInt(r), nil
 		}
 		if arg.Kind() == KindFloat {
 			d := arg.Float()
@@ -894,8 +901,10 @@ func (s *State) installAdvancedIntegerLibrary() {
 			if d == 0 {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
 			}
-			q := math.Trunc(float64(self.Int()) / d)
-			return FloatValue(float64(self.Int()) - q*d), nil
+			a, _ := integerBig(self)
+			af, _ := new(big.Float).SetInt(a).Float64()
+			q := math.Trunc(af / d)
+			return FloatValue(af - q*d), nil
 		}
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
 	})
@@ -2562,13 +2571,8 @@ func formatFloatValue(value Value, specifier byte, precision, width int, flags s
 	var body string
 	switch specifier {
 	case 'f':
-		body = strconv.FormatFloat(roundDecimal(number, digits), 'f', digits, 64)
+		body = strconv.FormatFloat(number, 'f', digits, 64)
 	case 'e', 'E':
-		if number != 0 {
-			exponent := math.Floor(math.Log10(number))
-			scale := math.Pow(10, float64(digits)-exponent)
-			number = floatModeValue(number*scale, floatRoundMode) / scale
-		}
 		body = strconv.FormatFloat(number, 'e', digits, 64)
 		if specifier == 'E' {
 			body = strings.ToUpper(body)
@@ -2624,7 +2628,7 @@ func formatFloatValue(value Value, specifier byte, precision, width int, flags s
 			if fPrec < 0 {
 				fPrec = 0
 			}
-			body = strconv.FormatFloat(roundDecimal(number, fPrec), 'f', fPrec, 64)
+			body = strconv.FormatFloat(number, 'f', fPrec, 64)
 			if !sharp {
 				if strings.Contains(body, ".") {
 					body = strings.TrimRight(body, "0")
@@ -2650,20 +2654,6 @@ func formatFloatValue(value Value, specifier byte, precision, width int, flags s
 		}
 	}
 	return padNumeric(sign, "", body, width, flags), nil
-}
-
-// roundDecimal rounds number to the given number of decimal places, using
-// mruby's round-half-away-from-zero rule.
-func roundDecimal(number float64, digits int) float64 {
-	scale := math.Pow(10, float64(digits))
-	if math.IsInf(scale, 0) {
-		return number
-	}
-	scaled := number * scale
-	if math.IsInf(scaled, 0) || math.Abs(scaled) > 1<<53 {
-		return number
-	}
-	return floatModeValue(scaled, floatRoundMode) / scale
 }
 
 func padNumeric(sign, prefix, digits string, width int, flags string) string {
@@ -2958,11 +2948,36 @@ func (s *State) integerPowMethod(ctx context.Context, self Value, args []Value, 
 		}
 		return result, nil
 	}
-	base := big.NewInt(self.Int())
-	exponent := big.NewInt(args[0].Int())
-	modulus := big.NewInt(args[1].Int())
+	toBig := func(v Value) (*big.Int, bool) {
+		switch v.Kind() {
+		case KindInt:
+			return big.NewInt(v.Int()), true
+		case KindBigInt:
+			b, ok := v.BigInt()
+			if !ok {
+				return nil, false
+			}
+			return new(big.Int).Set(b), true
+		}
+		return nil, false
+	}
+	base, ok := toBig(self)
+	if !ok {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+	}
+	exponent, ok := toBig(args[0])
+	if !ok {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+	}
+	modulus, ok := toBig(args[1])
+	if !ok {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "no implicit conversion into Integer")}
+	}
 	if exponent.Sign() < 0 {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "negative exponent")}
+	}
+	if modulus.Sign() == 0 {
+		return Nil, &unwindSignal{kind: unwindException, value: newException(s.ZeroDivisionErrorClass, "divided by 0")}
 	}
 	negMod := modulus.Sign() < 0
 	absMod := new(big.Int).Abs(modulus)

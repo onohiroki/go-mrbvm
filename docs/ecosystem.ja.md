@@ -8,8 +8,8 @@
 | [`go-mrbc`](https://github.com/onohiroki/go-mrbc) | Ruby → バイトコードのコンパイラ | Ruby ソースを読み、RITE 04.00 を出力 |
 | [`go-mrbvm`](https://github.com/onohiroki/go-mrbvm) | mruby 仮想マシン | RITE 04.00 を読み、実行 |
 
-どちらも **mruby 4.0.0** と **RITE 04.00** を対象にする。互換性の基準は
-引き続き C 実装の mruby 4.0.0 (`mruby` / `mrbc`) である。
+どちらも **mruby 4.1.1** と **RITE 04.00** を対象にする。互換性の基準は
+引き続き C 実装の mruby 4.1.1 (`mruby` / `mrbc`) である。
 
 ## データフロー
 
@@ -25,7 +25,7 @@ RITE 04.00 バイトコード
     +-----------------------------+
     |                             |
     v                             v
-go-mrbvm                      mruby 4.0.0
+go-mrbvm                      mruby 4.1.1
 (pure Go VM)                  (参照実装)
 ```
 
@@ -117,7 +117,7 @@ mruby の C コードはリンクしない。ChibiRuby (MIT) は先行実装の�
 
 ## 互換ターゲット
 
-- mruby 4.0.0
+- mruby 4.1.1
 - RITE 04.00
 - 対応サブセットにおけるデフォルト `mrbc` の出力形式
 
@@ -133,7 +133,7 @@ byte 単位のままとする。これは mruby との意図的な差分であ�
 
 ## 開発時の配置
 
-v0.2.1 リリースは `github.com/onohiroki/go-mrbc` v0.1.1 を固定しているため、
+v0.2.1 リリースは `github.com/onohiroki/go-mrbc` v0.1.2 を固定しているため、
 隣接チェックアウトなしでビルドできる。コンパイラ側の変更を同時に試す場合は、
 作業ツリーでローカル `replace` を使う:
 
@@ -184,7 +184,7 @@ go run ./cmd/mrbtest -manifest testdata/official.txt
 go run ./cmd/mrbtest -manifest testdata/official-gems.txt
 ```
 
-mruby 4.0.0 のチェックアウトはテスト入力であり、どちらのモジュールにも
+mruby 4.1.1 のチェックアウトはテスト入力であり、どちらのモジュールにも
 vendoring されない。
 
 ## 変更の置き場所

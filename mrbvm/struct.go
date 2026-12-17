@@ -565,7 +565,11 @@ func (s *State) structInspectData(ctx context.Context, class *Class, data *struc
 		}
 		parts = append(parts, name+"="+inspected.ToS())
 	}
-	return "#<" + kind + " " + strings.Join(parts, ", ") + ">", nil
+	header := kind
+	if class != nil && class.name != "" && !strings.HasPrefix(class.name, "#<") && class.name != "Struct" && class.name != "Data" {
+		header += " " + class.name
+	}
+	return "#<" + header + " " + strings.Join(parts, ", ") + ">", nil
 }
 
 func (s *State) structValueEqual(ctx context.Context, left, right Value, seen map[[2]*structData]bool) (bool, error) {

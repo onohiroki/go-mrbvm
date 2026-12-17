@@ -1832,7 +1832,7 @@ func (s *State) matchDataOffsetMethod(ctx context.Context, self Value, args []Va
 func (s *State) matchDataInspectMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	data, ok := matchDataOf(self)
 	if !ok {
-		return StringValue("#<MatchData>"), nil
+		return StringValue(fmt.Sprintf("#<MatchData:0x%x>", s.objectID(self))), nil
 	}
 	if data.literal && data.regexp.IsNil() {
 		return StringValue("#<MatchData: " + data.groups[0] + ">"), nil

@@ -26,7 +26,7 @@ change and a failing conformance case, then add the VM-side implementation.
 
 ## Development layout
 
-The released module pins `github.com/onohiroki/go-mrbc` v0.1.1, so a plain
+The released module pins `github.com/onohiroki/go-mrbc` v0.1.2, so a plain
 checkout builds without a sibling directory.
 
 For compiler work that needs local `go-mrbc` changes, temporarily use the
@@ -55,7 +55,7 @@ go vet ./...
 go test ./...
 ```
 
-Compiler changes, when mruby 4.0.0 is available:
+Compiler changes, when mruby 4.1.1 is available:
 
 ```sh
 go run ./cmd/compat -fail mruby/test mruby/mrbgems

@@ -5,7 +5,7 @@ go-mrbvm is licensed under the MIT License. See LICENSE.
 
 This product includes knowledge derived from the mruby project. The RITE
 binary format, opcode definitions, argument specifications, and bytecode
-semantics implemented by this project follow mruby 4.0.0.
+semantics implemented by this project follow mruby 4.1.1.
 
 The VM library consumes the bytecode package from go-mrbc and links the
 regexp2 engine:

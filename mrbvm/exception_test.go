@@ -98,9 +98,9 @@ end
 begin
   outer
 rescue => e
-  puts e.backtrace[0].split(":")[-1]
-  puts e.backtrace[1].split(":")[-1]
-  puts e.backtrace[2].split(":")[-1]
+  puts e.backtrace[0].split(":in ")[0].split(":")[-1]
+  puts e.backtrace[1].split(":in ")[0].split(":")[-1]
+  puts e.backtrace[2].split(":in ")[0].split(":")[-1]
 end
 
 def divide
@@ -111,7 +111,7 @@ end
 begin
   divide
 rescue => e
-  puts e.backtrace[0].split(":")[-1]
+  puts e.backtrace[0].split(":in ")[0].split(":")[-1]
 end
 `
 	data := compileSource(t, "backtrace_lines.rb", source)

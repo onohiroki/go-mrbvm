@@ -3,7 +3,7 @@
 Status: living architecture document (2026-11-20)
 
 This document describes the architecture and design constraints of
-**`go-mrbvm`**, a pure-Go implementation of the mruby 4.0.0 virtual machine.
+**`go-mrbvm`**, a pure-Go implementation of the mruby 4.1.1 virtual machine.
 The compiler and the VM are separate repositories that share a bytecode
 contract. The repository relationship, versioning, and test ownership are in
 [ecosystem.md](ecosystem.md).
@@ -28,8 +28,8 @@ go-mrbc  ──no dependency on──▶ go-mrbvm
 ## 1. Goals
 
 - Implement a pure-Go mruby VM that executes RITE 04.00 bytecode produced by
-  `go-mrbc` and by mruby 4.0.0's `mrbc`.
-- Match the observable behavior of mruby 4.0.0 on the existing conformance
+  `go-mrbc` and by mruby 4.1.1's `mrbc`.
+- Match the observable behavior of mruby 4.1.1 on the existing conformance
   corpus.
 - Provide a practical embedding API for Go tools: define classes and methods
   in Go, call Ruby methods, convert values, map errors, propagate
@@ -50,9 +50,9 @@ go-mrbc  ──no dependency on──▶ go-mrbvm
 
 ## 3. Target and references
 
-- Target VM behavior: **mruby 4.0.0**.
+- Target VM behavior: **mruby 4.1.1**.
 - Bytecode format: **RITE 04.00**.
-- Reference implementation: mruby 4.0.0 source.
+- Reference implementation: mruby 4.1.1 source.
   - `src/vm.c` — opcode semantics.
   - `src/load.c`, `src/dump.c` — RITE format.
   - `src/class.c` — classes, modules, method lookup, `super`.
@@ -60,10 +60,10 @@ go-mrbc  ──no dependency on──▶ go-mrbvm
   - `src/error.c` — exception and backtrace behavior.
   - `mrbgems/mruby-compiler/src/codegen.c` — how mruby lowers Ruby.
 - Compiler and shared bytecode: `go-mrbc`.
-- Conformance corpus: `go-mrbc/conformance` and the mruby 4.0.0 test
+- Conformance corpus: `go-mrbc/conformance` and the mruby 4.1.1 test
   tree.
 - Prior art: [ChibiRuby](https://github.com/hadashiA/ChibiRuby), a pure C#
-  mruby 4.0 VM. It implements all opcodes, passes mruby's official test
+  mruby 4.1.1 VM. It implements all opcodes, passes mruby's official test
   suite, and provides host bindings, Fibers, a debugger, optional
   Regexp/IO/JSON, and benchmarks. Use it as an architectural reference, not
   as a line-by-line port.
@@ -199,7 +199,7 @@ Classes and modules need:
 - visibility (public/private/protected)
 - frozen/tainted flags as needed
 
-Method lookup and `super` must follow mruby 4.0.0 semantics, including
+Method lookup and `super` must follow mruby 4.1.1 semantics, including
 singleton classes, modules, `prepend`, `extend`, and `method_missing`.
 
 ### 6.3 Interpreter and call frames
@@ -217,7 +217,7 @@ Core frame state:
 - catch-handler stack (rescue/ensure)
 - call info for backtraces and `caller`
 
-Implement all mruby 4.0 opcodes. Key groups:
+Implement all mruby 4.1.1 opcodes. Key groups:
 
 - loads/moves/constants/symbols
 - arrays, hashes, ranges, strings
@@ -481,7 +481,7 @@ UTF-8 sequence is one character; each byte of an invalid sequence is a
 character of its own, so the original bytes survive. `bytesize`,
 `byteslice`, `bytesplice`, `each_byte`, `byteindex`, and `byterindex` stay
 byte-based. This is a deliberate choice for a Go-hosted macro language and
-differs from mruby 4.0.0's default ASCII-8BIT build (mruby's
+differs from mruby 4.1.1's default ASCII-8BIT build (mruby's
 `MRB_UTF8_STRING` mode is the closest reference).
 
 ### Differential execution
@@ -489,7 +489,7 @@ differs from mruby 4.0.0's default ASCII-8BIT build (mruby's
 Add `cmd/vmcompat`:
 
 1. Compile a fixture with `gomrbc`.
-2. Run it with C mruby 4.0.0.
+2. Run it with C mruby 4.1.1.
 3. Run it with `go-mrbvm`.
 4. Compare stdout, stderr, and exit status.
 
@@ -516,7 +516,7 @@ Every opcode needs a focused test:
 
 ### Performance
 
-Benchmark against C mruby 4.0.0:
+Benchmark against C mruby 4.1.1:
 
 - Fibonacci / method calls
 - loops and arithmetic
@@ -569,7 +569,7 @@ results in `docs/benchmarks.md`.
 
 - core classes and methods used by the corpus
 - mrblib loading strategy
-- run the 4.0.0 conformance corpus
+- run the 4.1.1 conformance corpus
 - differential harness
 - opcode coverage tests
 
@@ -597,7 +597,7 @@ results in `docs/benchmarks.md`.
 
 ChibiRuby is a strong existence proof and a useful reference:
 
-- A pure managed-language mruby VM can pass mruby 4.0's official tests.
+- A pure managed-language mruby VM can pass mruby 4.1.1's official tests.
 - All opcodes matter; partial opcode support is not enough.
 - Host API ergonomics are as important as raw execution:
   `DefineClass`, `DefineMethod`, `Send`, `Raise`, value conversion.
@@ -655,7 +655,7 @@ Caveats:
 ## 15. Definition of done for the first usable version
 
 - `gomruby` runs the conformance corpus compiled by `go-mrbc`.
-- The VM passes the mruby 4.0.0 core test subset used by `go-mrbc`.
+- The VM passes the mruby 4.1.1 core test subset used by `go-mrbc`.
 - Go host functions and classes can be registered and called.
 - `gomirb` supports multiline input and preloading.
 - Sandbox limits (instructions/time/depth) work.

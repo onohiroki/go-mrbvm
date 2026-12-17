@@ -3273,7 +3273,11 @@ func binaryValueOp(left Value, op binaryOp, right Value) (Value, bool) {
 			if ri.Sign() == 0 {
 				return Nil, false
 			}
-			return normalizedBigInt(new(big.Int).Quo(li, ri)), true
+			q, r := new(big.Int).QuoRem(li, ri, new(big.Int))
+			if r.Sign() != 0 && (r.Sign() < 0) != (ri.Sign() < 0) {
+				q.Sub(q, big.NewInt(1))
+			}
+			return normalizedBigInt(q), true
 		}
 		if li, ri, ok := bothInts(left, right); ok {
 			if ri == 0 {

@@ -35,8 +35,8 @@ func TestHelloFromMrbc(t *testing.T) {
 	if err != nil {
 		t.Skip("mrbc not found in PATH")
 	}
-	if err := localtoolchain.RequireVersion(mrbcPath, []string{"--version"}, "4.0"); err != nil {
-		t.Skipf("mrbc 4.0.0 is required: %v", err)
+	if err := localtoolchain.RequireVersion(mrbcPath, []string{"--version"}, "4.1.1"); err != nil {
+		t.Skipf("mrbc 4.1.1 is required: %v", err)
 	}
 
 	dir := t.TempDir()

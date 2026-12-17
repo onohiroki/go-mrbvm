@@ -1,6 +1,6 @@
 # Commands
 
-- `gomruby` — run mruby 4.0.0 bytecode. A `.rb` argument is compiled with the
+- `gomruby` — run mruby 4.1.1 bytecode. A `.rb` argument is compiled with the
   linked `go-mrbc` first. `-v` prints the version.
 - `gomirb` — persistent-State REPL with multi-line continuation, history, and
   completion. `-q` suppresses expression results, `-r FILE` preloads a Ruby

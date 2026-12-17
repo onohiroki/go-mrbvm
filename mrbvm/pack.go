@@ -359,7 +359,7 @@ func (s *State) packArray(values []Value, format string) ([]byte, bool, error) {
 					return nil, false, err
 				}
 				idx++
-				if v < 0 || v > 0x7FFFFFFF {
+				if v < 0 || v > 0x10FFFF {
 					return nil, false, &unwindSignal{kind: unwindException, value: newException(s.RangeErrorClass, "pack(U): value out of range")}
 				}
 				out = append(out, encodeUTF8Codepoint(uint32(v))...)
