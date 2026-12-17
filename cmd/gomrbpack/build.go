@@ -129,6 +129,20 @@ func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "gomrbpack: %v\n", err)
 		return 1
 	}
+	if replaceDir != "" {
+		// Local builds should reuse the checkout's known sums instead of
+		// asking the checksum database about modules that may not be indexed
+		// yet (for example a compiler tag pushed moments ago).
+		if sum, err := os.ReadFile(filepath.Join(replaceDir, "go.sum")); err == nil {
+			if err := os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644); err != nil {
+				fmt.Fprintf(stderr, "gomrbpack: %v\n", err)
+				return 1
+			}
+		} else if !os.IsNotExist(err) {
+			fmt.Fprintf(stderr, "gomrbpack: read go.sum from %s: %v\n", replaceDir, err)
+			return 1
+		}
+	}
 	if cfg.verbose {
 		fmt.Fprintf(stdout, "gomrbpack: workdir %s\n", dir)
 		fmt.Fprintf(stdout, "gomrbpack: entry %s (%d files)\n", entry, count)
