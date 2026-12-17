@@ -21,7 +21,7 @@ p [Complex(1, 2) / 2 == Complex(Rational(1, 2), 1),
    Complex(Rational(1, 2), 0).to_s]
 t = Time.at(1000000000, 123456)
 p [t.nsec, t.usec, Time.gm(2012, 12, 23).asctime]
-p [Signal.signame(0), Signal.signame(9), Signal.list["TERM"]]
+p [Signal.signame(0), Signal.signame(2), Signal.list["TERM"]]
 p [Process.pid > 0, Process::Tms.members]
 st = Process::Status.allocate
 st.__send__(:initialize, 1234, 0)
@@ -41,7 +41,7 @@ p [ENV.class, ENV.to_s]
 [1, true, 1, 5, 84]
 [true, true, "1/2+0i"]
 [123456000, 123456, "Sun Dec 23 00:00:00 2012"]
-["EXIT", "KILL", 15]
+["EXIT", "INT", 15]
 [true, [:utime, :stime, :cutime, :cstime]]
 [1234, 0, true, 0, true, true, "pid 1234 exit 0"]
 [Object, "ENV"]
