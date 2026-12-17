@@ -4,9 +4,11 @@ The Go mruby modules are released in dependency order. `go-mrbvm`, `py2mrb`,
 and `miniPerl2mrb` depend on `go-mrbc/bytecode`, so the compiler tag must exist
 before the dependent tags.
 
-Starting with v0.3.0, `go-mrbc`, `go-mrbvm`, `py2mrb`, and `miniPerl2mrb`
-share the same release version. Replace the example version `v0.1.0` with the
-version being released.
+Starting with v0.3.0, aligned feature releases of `go-mrbc`, `go-mrbvm`,
+`py2mrb`, and `miniPerl2mrb` share the same version number. A patch release
+bumps only the repository that changed and keeps the existing compatible
+dependency pin. Replace the example version `v0.1.0` with the version being
+released.
 
 After go-mrbvm is tagged, update `py2mrb/go.mod` and `miniPerl2mrb/go.mod` to
 require the `go-mrbc` v<version> tag (and `go-mrbvm` v<version> for

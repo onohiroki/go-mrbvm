@@ -154,6 +154,7 @@ Design and plan:
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.3.1.md](docs/release-notes/v0.3.1.md) — v0.3.1 gomrbpack replace-build fix
 - [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md) — v0.3.0 mruby 4.1.1 compatibility
 - [docs/release-notes/v0.2.1.md](docs/release-notes/v0.2.1.md) — v0.2.1 ObjectSpace suite and inspect fixes
 - [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md) — v0.2.0 ObjectSpace, finalizers, and weak maps
@@ -229,12 +230,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.3.0 release is available from the Go module proxy:
+The v0.3.1 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.0
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.0
-go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.0
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.1
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.1
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.1
 ```
 
 Or build all commands from a checkout:
