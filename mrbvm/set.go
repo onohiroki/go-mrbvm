@@ -98,7 +98,7 @@ func (s *State) installSetLibrary() {
 	class := s.SetClass
 	includeModule(class, s.EnumerableClass)
 	classMethods := class
-	classMethods.classMethods["[]"] = &method{owner: class, name: "[]", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	classMethods.ensureClassMethods()["[]"] = &method{owner: class, name: "[]", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		target, ok := s.asClass(self)
 		if !ok {
 			target = s.SetClass

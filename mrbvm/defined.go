@@ -18,9 +18,9 @@ func (s *State) installDefinedHelpers() {
 		"__defined_super?":      s.kernelDefinedSuper,
 	}
 	for name, fn := range helpers {
-		s.KernelClass.methods[name] = &method{owner: s.KernelClass, name: name, native: fn}
+		s.KernelClass.ensureMethods()[name] = &method{owner: s.KernelClass, name: name, native: fn}
 		if !s.KernelClass.privateMethods[name] {
-			s.KernelClass.privateMethods[name] = true
+			s.KernelClass.ensurePrivateMethods()[name] = true
 			s.privateMethodCount++
 		}
 	}

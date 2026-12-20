@@ -34,17 +34,17 @@ type bindingData struct {
 
 func (s *State) installEvalLibrary() {
 	s.ObjectClass.define("eval", s.kernelEvalMethod)
-	s.KernelClass.classMethods["eval"] = &method{owner: s.KernelClass, name: "eval", native: s.kernelEvalMethod}
+	s.KernelClass.ensureClassMethods()["eval"] = &method{owner: s.KernelClass, name: "eval", native: s.kernelEvalMethod}
 	s.ObjectClass.define("load", s.kernelLoadMethod)
-	s.KernelClass.classMethods["load"] = &method{owner: s.KernelClass, name: "load", native: s.kernelLoadMethod}
+	s.KernelClass.ensureClassMethods()["load"] = &method{owner: s.KernelClass, name: "load", native: s.kernelLoadMethod}
 	s.ObjectClass.define("require", s.kernelRequireMethod)
-	s.KernelClass.classMethods["require"] = &method{owner: s.KernelClass, name: "require", native: s.kernelRequireMethod}
+	s.KernelClass.ensureClassMethods()["require"] = &method{owner: s.KernelClass, name: "require", native: s.kernelRequireMethod}
 	s.ObjectClass.define("require_relative", s.kernelRequireRelativeMethod)
 	s.ObjectClass.define("binding", s.kernelBindingMethod)
-	s.KernelClass.classMethods["binding"] = &method{owner: s.KernelClass, name: "binding", native: s.kernelBindingMethod}
+	s.KernelClass.ensureClassMethods()["binding"] = &method{owner: s.KernelClass, name: "binding", native: s.kernelBindingMethod}
 
 	s.topLevelEnv = &environment{}
-	s.ObjectClass.constants["TOPLEVEL_BINDING"] = ObjectValue(&Object{class: s.BindingClass, data: &bindingData{
+	s.ObjectClass.ensureConstants()["TOPLEVEL_BINDING"] = ObjectValue(&Object{class: s.BindingClass, data: &bindingData{
 		env:         s.topLevelEnv,
 		self:        s.TopSelf,
 		targetClass: s.ObjectClass,
@@ -64,7 +64,7 @@ func (s *State) installEvalLibrary() {
 	s.ModuleClass.define("class_exec", s.classEvalStringMethod)
 
 	class := s.BindingClass
-	class.classMethods["new"] = &method{owner: class, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["new"] = &method{owner: class, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
 	}}
 	class.define("eval", s.bindingEvalMethod)

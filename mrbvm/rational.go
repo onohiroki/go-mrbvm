@@ -92,7 +92,7 @@ func intValueFromBig(integer *big.Int) Value {
 func (s *State) installRationalLibrary() {
 	class := s.RationalClass
 	includeModule(class, s.ComparableClass)
-	class.classMethods["new"] = &method{owner: class, name: "new", native: s.kernelRationalMethod}
+	class.ensureClassMethods()["new"] = &method{owner: class, name: "new", native: s.kernelRationalMethod}
 	class.define("numerator", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		rat, ok := rationalOf(self)
 		if !ok {
@@ -179,7 +179,7 @@ func (s *State) installRationalLibrary() {
 	class.define("round", s.rationalRoundMethod)
 
 	s.ObjectClass.define("Rational", s.kernelRationalMethod)
-	s.KernelClass.classMethods["Rational"] = &method{owner: s.KernelClass, name: "Rational", native: s.kernelRationalMethod}
+	s.KernelClass.ensureClassMethods()["Rational"] = &method{owner: s.KernelClass, name: "Rational", native: s.kernelRationalMethod}
 	s.FloatClass.define("to_r", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		rat := new(big.Rat)
 		if rat.SetFloat64(self.Float()) == nil {

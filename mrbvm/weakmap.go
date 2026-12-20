@@ -59,8 +59,8 @@ func (s *State) installWeakMapLibrary() {
 	weakKeyMapClass := newClass("ObjectSpace::WeakKeyMap", s.ObjectClass)
 	s.ensureClassObject(weakMapClass)
 	s.ensureClassObject(weakKeyMapClass)
-	s.ObjectSpaceModule.constants["WeakMap"] = s.classValue(weakMapClass)
-	s.ObjectSpaceModule.constants["WeakKeyMap"] = s.classValue(weakKeyMapClass)
+	s.ObjectSpaceModule.ensureConstants()["WeakMap"] = s.classValue(weakMapClass)
+	s.ObjectSpaceModule.ensureConstants()["WeakKeyMap"] = s.classValue(weakKeyMapClass)
 	includeModule(weakMapClass, s.EnumerableClass)
 
 	weakMapClass.define("initialize", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -91,7 +91,7 @@ func (s *State) installWeakMapLibrary() {
 		data.entries = append(data.entries, weakMapEntry{key: key, value: makeWeakSlot(args[1])})
 		return args[1], nil
 	})
-	weakMapClass.classMethods["new"] = &method{owner: weakMapClass, name: "new", native: s.classNewMethod}
+	weakMapClass.ensureClassMethods()["new"] = &method{owner: weakMapClass, name: "new", native: s.classNewMethod}
 	weakMapClass.define("[]", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
@@ -269,7 +269,7 @@ func (s *State) installWeakMapLibrary() {
 		}
 		return self, nil
 	})
-	weakKeyMapClass.classMethods["new"] = &method{owner: weakKeyMapClass, name: "new", native: s.classNewMethod}
+	weakKeyMapClass.ensureClassMethods()["new"] = &method{owner: weakKeyMapClass, name: "new", native: s.classNewMethod}
 	weakKeyMapClass.define("[]=", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")

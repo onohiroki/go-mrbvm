@@ -55,8 +55,8 @@ func (s *State) installEnvLibrary() {
 	s.ensureClassObject(singleton)
 	includeModule(singleton, s.EnumerableClass)
 
-	s.constants["ENV"] = envValue
-	s.ObjectClass.constants["ENV"] = envValue
+	s.ensureConstants()["ENV"] = envValue
+	s.ObjectClass.ensureConstants()["ENV"] = envValue
 
 	singleton.define("to_s", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return StringValue("ENV"), nil

@@ -8,7 +8,7 @@ import (
 
 func (s *State) installObjectSpaceLibrary() {
 	module := s.ObjectSpaceModule
-	module.classMethods["each_object"] = &method{owner: module, name: "each_object", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["each_object"] = &method{owner: module, name: "each_object", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 1 {
 			return Nil, argumentCountError(s, len(args), "0..1")
 		}
@@ -39,13 +39,13 @@ func (s *State) installObjectSpaceLibrary() {
 		}
 		return IntValue(int64(count)), nil
 	}}
-	module.classMethods["memsize_of"] = &method{owner: module, name: "memsize_of", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["memsize_of"] = &method{owner: module, name: "memsize_of", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
 		}
 		return IntValue(memsizeOfValue(args[0])), nil
 	}}
-	module.classMethods["memsize_of_all"] = &method{owner: module, name: "memsize_of_all", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["memsize_of_all"] = &method{owner: module, name: "memsize_of_all", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 1 {
 			return Nil, argumentCountError(s, len(args), "0..1")
 		}
@@ -74,7 +74,7 @@ func (s *State) installObjectSpaceLibrary() {
 	// __gc_root_survivors is a compatibility helper for mruby's C root
 	// registration test. It models one unregister per register pair; the VM
 	// itself does not expose mrb_gc_register.
-	module.classMethods["__gc_root_survivors"] = &method{owner: module, name: "__gc_root_survivors", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["__gc_root_survivors"] = &method{owner: module, name: "__gc_root_survivors", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 || args[0].obj == nil {
 			return Nil, argumentCountError(s, len(args), "1")
 		}
@@ -92,7 +92,7 @@ func (s *State) installObjectSpaceLibrary() {
 		}
 		return ArrayValue(values), nil
 	}}
-	module.classMethods["count_objects"] = &method{owner: module, name: "count_objects", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["count_objects"] = &method{owner: module, name: "count_objects", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 1 {
 			return Nil, argumentCountError(s, len(args), "0..1")
 		}

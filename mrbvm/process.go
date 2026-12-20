@@ -104,12 +104,12 @@ func signalNameForNumber(number int64) (string, bool) {
 
 func (s *State) defineProcessFunction(module *Class, name string, fn NativeFunc) {
 	m := &method{owner: module, name: name, native: fn}
-	module.methods[name] = m
+	module.ensureMethods()[name] = m
 	if !module.privateMethods[name] {
-		module.privateMethods[name] = true
+		module.ensurePrivateMethods()[name] = true
 		s.privateMethodCount++
 	}
-	module.classMethods[name] = m
+	module.ensureClassMethods()[name] = m
 }
 
 func (s *State) installProcessLibrary() {
@@ -117,7 +117,7 @@ func (s *State) installProcessLibrary() {
 	s.ensureClassObject(module)
 	s.ensureClassObject(s.ProcessStatusClass)
 	s.ProcessStatusClass.name = "Process::Status"
-	module.constants["Status"] = s.classValue(s.ProcessStatusClass)
+	module.ensureConstants()["Status"] = s.classValue(s.ProcessStatusClass)
 
 	// Build Process::Tms as a real Struct subclass, as mruby-process does.
 	tmsValue, err := s.structClassNewMethod(context.Background(), s.classValue(s.StructClass),
@@ -127,17 +127,17 @@ func (s *State) installProcessLibrary() {
 			delete(s.StructClass.constants, "Tms")
 			s.renameClassConstant(tmsClass, "Process::Tms")
 			tmsClass.lexicalOuter = module
-			module.constants["Tms"] = tmsValue
+			module.ensureConstants()["Tms"] = tmsValue
 			s.ProcessTmsClass = tmsClass
 		}
 	}
 
-	module.constants["WNOHANG"] = IntValue(1)
-	module.constants["WUNTRACED"] = IntValue(2)
-	module.constants["CLOCK_REALTIME"] = IntValue(0)
-	module.constants["CLOCK_MONOTONIC"] = IntValue(1)
-	module.constants["CLOCK_PROCESS_CPUTIME_ID"] = IntValue(2)
-	module.constants["CLOCK_THREAD_CPUTIME_ID"] = IntValue(3)
+	module.ensureConstants()["WNOHANG"] = IntValue(1)
+	module.ensureConstants()["WUNTRACED"] = IntValue(2)
+	module.ensureConstants()["CLOCK_REALTIME"] = IntValue(0)
+	module.ensureConstants()["CLOCK_MONOTONIC"] = IntValue(1)
+	module.ensureConstants()["CLOCK_PROCESS_CPUTIME_ID"] = IntValue(2)
+	module.ensureConstants()["CLOCK_THREAD_CPUTIME_ID"] = IntValue(3)
 
 	pid := int64(osGetpid())
 	s.globals["$$"] = IntValue(pid)

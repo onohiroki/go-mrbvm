@@ -8,7 +8,7 @@ import (
 // installHashExtensionLibrary adds the methods mruby implements in
 // mruby-hash-ext.
 func (s *State) installHashExtensionLibrary() {
-	s.HashClass.classMethods["[]"] = &method{owner: s.HashClass, name: "[]", native: s.hashClassBracketMethod}
+	s.HashClass.ensureClassMethods()["[]"] = &method{owner: s.HashClass, name: "[]", native: s.hashClassBracketMethod}
 	class := s.HashClass
 	class.define("values_at", s.hashExtValuesAtMethod)
 	class.define("compact", s.hashExtCompactMethod)

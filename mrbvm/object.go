@@ -141,6 +141,10 @@ type method struct {
 	hasBodyVisibility bool
 }
 
+func newMethod(m method) *method {
+	return &m
+}
+
 // NativeFunc is a Go function exposed as a Ruby method.
 //
 // The host API will grow a more ergonomic wrapper later; this is the minimal
@@ -334,22 +338,89 @@ func asSignal(v Value) (*unwindSignal, bool) {
 
 func newClass(name string, super *Class) *Class {
 	return &Class{
-		name:                  name,
-		permanentName:         name != "" && !strings.HasPrefix(name, "#<"),
-		super:                 super,
-		methods:               make(map[string]*method),
-		classMethods:          make(map[string]*method),
-		constants:             make(map[string]Value),
-		autoloads:             make(map[string]string),
-		classVars:             make(map[string]Value),
-		privateMethods:        make(map[string]bool),
-		protectedMethods:      make(map[string]bool),
-		privateClassMethods:   make(map[string]bool),
-		protectedClassMethods: make(map[string]bool),
-		undefMethods:          make(map[string]bool),
-		privateConstants:      make(map[string]bool),
-		deprecatedConstants:   make(map[string]bool),
+		name:          name,
+		permanentName: name != "" && !strings.HasPrefix(name, "#<"),
+		super:         super,
 	}
+}
+
+func (c *Class) ensurePrivateMethods() map[string]bool {
+	if c.privateMethods == nil {
+		c.privateMethods = make(map[string]bool)
+	}
+	return c.privateMethods
+}
+func (c *Class) ensureProtectedMethods() map[string]bool {
+	if c.protectedMethods == nil {
+		c.protectedMethods = make(map[string]bool)
+	}
+	return c.protectedMethods
+}
+func (c *Class) ensurePrivateClassMethods() map[string]bool {
+	if c.privateClassMethods == nil {
+		c.privateClassMethods = make(map[string]bool)
+	}
+	return c.privateClassMethods
+}
+func (c *Class) ensureProtectedClassMethods() map[string]bool {
+	if c.protectedClassMethods == nil {
+		c.protectedClassMethods = make(map[string]bool)
+	}
+	return c.protectedClassMethods
+}
+func (c *Class) ensureUndefMethods() map[string]bool {
+	if c.undefMethods == nil {
+		c.undefMethods = make(map[string]bool)
+	}
+	return c.undefMethods
+}
+func (c *Class) ensurePrivateConstants() map[string]bool {
+	if c.privateConstants == nil {
+		c.privateConstants = make(map[string]bool)
+	}
+	return c.privateConstants
+}
+func (c *Class) ensureDeprecatedConstants() map[string]bool {
+	if c.deprecatedConstants == nil {
+		c.deprecatedConstants = make(map[string]bool)
+	}
+	return c.deprecatedConstants
+}
+func (c *Class) ensureBodyMethods() map[string]bool {
+	if c.bodyMethods == nil {
+		c.bodyMethods = make(map[string]bool)
+	}
+	return c.bodyMethods
+}
+func (c *Class) ensureAutoloads() map[string]string {
+	if c.autoloads == nil {
+		c.autoloads = make(map[string]string)
+	}
+	return c.autoloads
+}
+func (c *Class) ensureClassVars() map[string]Value {
+	if c.classVars == nil {
+		c.classVars = make(map[string]Value)
+	}
+	return c.classVars
+}
+func (c *Class) ensureConstants() map[string]Value {
+	if c.constants == nil {
+		c.constants = make(map[string]Value)
+	}
+	return c.constants
+}
+func (c *Class) ensureClassMethods() map[string]*method {
+	if c.classMethods == nil {
+		c.classMethods = make(map[string]*method)
+	}
+	return c.classMethods
+}
+func (c *Class) ensureMethods() map[string]*method {
+	if c.methods == nil {
+		c.methods = make(map[string]*method)
+	}
+	return c.methods
 }
 
 // classAncestors returns the method lookup order: prepended modules, the
@@ -410,14 +481,14 @@ func (c *Class) lookup(name string) (*method, bool) {
 func (c *Class) applyVisibility(name string) {
 	if c.moduleFunction {
 		if !c.privateMethods[name] {
-			c.privateMethods[name] = true
+			c.ensurePrivateMethods()[name] = true
 			if c.state != nil {
 				c.state.privateMethodCount++
 				c.state.noteOperatorVisibility(name)
 			}
 		}
 		if m, ok := c.methods[name]; ok {
-			c.classMethods[name] = m
+			c.ensureClassMethods()[name] = m
 		}
 	}
 	if c.defaultVisibility == "" || c.defaultVisibility == "public" {
@@ -425,7 +496,7 @@ func (c *Class) applyVisibility(name string) {
 	}
 	if c.defaultVisibility == "private" {
 		if !c.privateMethods[name] {
-			c.privateMethods[name] = true
+			c.ensurePrivateMethods()[name] = true
 			if c.state != nil {
 				c.state.privateMethodCount++
 				c.state.noteOperatorVisibility(name)
@@ -435,7 +506,7 @@ func (c *Class) applyVisibility(name string) {
 	}
 	if c.defaultVisibility == "protected" {
 		if !c.protectedMethods[name] {
-			c.protectedMethods[name] = true
+			c.ensureProtectedMethods()[name] = true
 			if c.state != nil {
 				c.state.protectedCount++
 				c.state.noteOperatorVisibility(name)
@@ -449,14 +520,14 @@ func (c *Class) define(name string, fn NativeFunc) {
 		c.state.methodGeneration++
 	}
 	if c.singletonOf != nil {
-		c.singletonOf.classMethods[name] = &method{owner: c, name: name, native: fn}
+		c.singletonOf.ensureClassMethods()[name] = &method{owner: c, name: name, native: fn}
 		if c.defaultVisibility == "private" {
 			if !c.singletonOf.privateClassMethods[name] && c.state != nil {
 				c.state.classPrivateCount++
 			}
-			c.singletonOf.privateClassMethods[name] = true
+			c.singletonOf.ensurePrivateClassMethods()[name] = true
 		} else if c.defaultVisibility == "protected" {
-			c.singletonOf.protectedClassMethods[name] = true
+			c.singletonOf.ensureProtectedClassMethods()[name] = true
 		} else if c.defaultVisibility == "public" {
 			delete(c.singletonOf.privateClassMethods, name)
 			delete(c.singletonOf.protectedClassMethods, name)
@@ -464,7 +535,7 @@ func (c *Class) define(name string, fn NativeFunc) {
 		c.noteDefinition(name)
 		return
 	}
-	c.methods[name] = &method{owner: c, name: name, native: fn}
+	c.ensureMethods()[name] = &method{owner: c, name: name, native: fn}
 	delete(c.undefMethods, name)
 	c.applyVisibility(name)
 	c.noteDefinition(name)
@@ -475,15 +546,15 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 		c.state.methodGeneration++
 	}
 	if c.singletonOf != nil {
-		c.singletonOf.classMethods[name] = &method{owner: c, name: name, irep: irep}
+		c.singletonOf.ensureClassMethods()[name] = &method{owner: c, name: name, irep: irep}
 		delete(c.singletonOf.undefMethods, name)
 		if c.defaultVisibility == "private" {
 			if !c.singletonOf.privateClassMethods[name] && c.state != nil {
 				c.state.classPrivateCount++
 			}
-			c.singletonOf.privateClassMethods[name] = true
+			c.singletonOf.ensurePrivateClassMethods()[name] = true
 		} else if c.defaultVisibility == "protected" {
-			c.singletonOf.protectedClassMethods[name] = true
+			c.singletonOf.ensureProtectedClassMethods()[name] = true
 		} else if c.defaultVisibility == "public" {
 			delete(c.singletonOf.privateClassMethods, name)
 			delete(c.singletonOf.protectedClassMethods, name)
@@ -492,13 +563,13 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 		return
 	}
 	m := &method{owner: c, name: name, irep: irep}
-	c.methods[name] = m
+	c.ensureMethods()[name] = m
 	delete(c.undefMethods, name)
 	c.applyVisibility(name)
 	if c.moduleFunction {
-		c.classMethods[name] = m
+		c.ensureClassMethods()[name] = m
 		if !c.privateMethods[name] {
-			c.privateMethods[name] = true
+			c.ensurePrivateMethods()[name] = true
 			if c.state != nil {
 				c.state.privateMethodCount++
 				c.state.noteOperatorVisibility(name)
@@ -512,7 +583,7 @@ func (c *Class) defineClassIrep(name string, irep *Irep) {
 	if c.state != nil {
 		c.state.methodGeneration++
 	}
-	c.classMethods[name] = &method{owner: c, name: name, irep: irep}
+	c.ensureClassMethods()[name] = &method{owner: c, name: name, irep: irep}
 	delete(c.undefMethods, name)
 	c.noteDefinition(name)
 }

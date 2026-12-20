@@ -824,7 +824,7 @@ func (s *State) installIntegerLibrary() {
 		return FloatValue(float64(self.Int())), nil
 	})
 	class.define("chr", s.integerChrMethod)
-	class.classMethods["__ensure"] = &method{owner: class, name: "__ensure", native: s.integerEnsureMethod}
+	class.ensureClassMethods()["__ensure"] = &method{owner: class, name: "__ensure", native: s.integerEnsureMethod}
 }
 
 // integerEnsureMethod implements Integer.__ensure, the non-dispatching

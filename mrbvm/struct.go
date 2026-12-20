@@ -22,8 +22,8 @@ func (s *State) installStructLibrary() {
 	class := s.StructClass
 	includeModule(class, s.EnumerableClass)
 
-	class.classMethods["new"] = &method{owner: class, name: "new", native: s.structClassNewMethod}
-	class.classMethods["[]"] = &method{owner: class, name: "[]", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["new"] = &method{owner: class, name: "new", native: s.structClassNewMethod}
+	class.ensureClassMethods()["[]"] = &method{owner: class, name: "[]", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.classNewMethod(ctx, self, args, kw, block)
 	}}
 
@@ -102,7 +102,7 @@ func (s *State) structClassNewMethod(ctx context.Context, self Value, args []Val
 		}
 		s.renameClassConstant(created, "Struct::"+name)
 		created.lexicalOuter = s.StructClass
-		s.StructClass.constants[name] = s.classValue(created)
+		s.StructClass.ensureConstants()[name] = s.classValue(created)
 	}
 
 	for index, member := range members {
@@ -137,10 +137,10 @@ func (s *State) structClassNewMethod(ctx context.Context, self Value, args []Val
 	for i, member := range members {
 		memberSymbols[i] = SymbolValue(member)
 	}
-	created.classMethods["members"] = &method{owner: created, name: "members", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	created.ensureClassMethods()["members"] = &method{owner: created, name: "members", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return ArrayValue(append([]Value(nil), memberSymbols...)), nil
 	}}
-	created.classMethods["keyword_init?"] = &method{owner: created, name: "keyword_init?", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	created.ensureClassMethods()["keyword_init?"] = &method{owner: created, name: "keyword_init?", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if !keywordInitSet {
 			return Nil, nil
 		}

@@ -22,17 +22,17 @@ func (s *State) installBacktraceLibrary() {
 		threadClass = newClass("Thread", s.ObjectClass)
 		threadClass.isModule = true
 		s.ensureClassObject(threadClass)
-		s.constants["Thread"] = s.classValue(threadClass)
-		s.ObjectClass.constants["Thread"] = s.classValue(threadClass)
+		s.ensureConstants()["Thread"] = s.classValue(threadClass)
+		s.ObjectClass.ensureConstants()["Thread"] = s.classValue(threadClass)
 	}
 	backtrace := newClass("Thread::Backtrace", s.ObjectClass)
 	backtrace.isModule = true
 	s.ensureClassObject(backtrace)
-	threadClass.constants["Backtrace"] = s.classValue(backtrace)
+	threadClass.ensureConstants()["Backtrace"] = s.classValue(backtrace)
 	location := newClass("Thread::Backtrace::Location", s.ObjectClass)
 	s.ensureClassObject(location)
-	backtrace.constants["Location"] = s.classValue(location)
-	location.classMethods["new"] = &method{owner: location, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	backtrace.ensureConstants()["Location"] = s.classValue(location)
+	location.ensureClassMethods()["new"] = &method{owner: location, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
 	}}
 	location.define("path", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -80,8 +80,8 @@ func (s *State) installBacktraceLibrary() {
 	s.BacktraceLocationClass = location
 	s.ObjectClass.define("caller", s.kernelCallerMethod)
 	s.ObjectClass.define("caller_locations", s.kernelCallerLocationsMethod)
-	s.KernelClass.classMethods["caller"] = &method{owner: s.KernelClass, name: "caller", native: s.kernelCallerMethod}
-	s.KernelClass.classMethods["caller_locations"] = &method{owner: s.KernelClass, name: "caller_locations", native: s.kernelCallerLocationsMethod}
+	s.KernelClass.ensureClassMethods()["caller"] = &method{owner: s.KernelClass, name: "caller", native: s.kernelCallerMethod}
+	s.KernelClass.ensureClassMethods()["caller_locations"] = &method{owner: s.KernelClass, name: "caller_locations", native: s.kernelCallerLocationsMethod}
 	s.ExceptionClass.define("backtrace_locations", s.exceptionBacktraceLocationsMethod)
 }
 

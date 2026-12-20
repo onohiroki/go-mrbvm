@@ -3174,13 +3174,13 @@ func (s *State) installToplevelExtensionLibrary() {
 	singleton.define("include", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.call(ctx, s.classValue(s.ObjectClass), "include", args, Nil, Nil)
 	})
-	singleton.privateMethods["include"] = true
+	singleton.ensurePrivateMethods()["include"] = true
 }
 
 func (s *State) installExitLibrary() {
 	sysExit := newClass("SystemExit", s.ExceptionClass)
 	s.ensureClassObject(sysExit)
-	s.ObjectClass.constants["SystemExit"] = s.classValue(sysExit)
+	s.ObjectClass.ensureConstants()["SystemExit"] = s.classValue(sysExit)
 
 	sysExit.define("initialize", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		status := int64(0)
@@ -3258,10 +3258,10 @@ func (s *State) installExitLibrary() {
 		}
 		return Nil, &unwindSignal{kind: unwindException, value: exc}
 	}
-	s.ObjectClass.classMethods["exit"] = &method{owner: s.ObjectClass, name: "exit", native: exitFn}
-	s.ObjectClass.privateMethods["exit"] = true
-	s.KernelClass.methods["exit"] = &method{owner: s.KernelClass, name: "exit", native: exitFn}
-	s.KernelClass.privateMethods["exit"] = true
+	s.ObjectClass.ensureClassMethods()["exit"] = &method{owner: s.ObjectClass, name: "exit", native: exitFn}
+	s.ObjectClass.ensurePrivateMethods()["exit"] = true
+	s.KernelClass.ensureMethods()["exit"] = &method{owner: s.KernelClass, name: "exit", native: exitFn}
+	s.KernelClass.ensurePrivateMethods()["exit"] = true
 
 	atExitFn := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if block.IsNil() {
@@ -3269,10 +3269,10 @@ func (s *State) installExitLibrary() {
 		}
 		return block, nil
 	}
-	s.ObjectClass.classMethods["at_exit"] = &method{owner: s.ObjectClass, name: "at_exit", native: atExitFn}
-	s.ObjectClass.privateMethods["at_exit"] = true
-	s.KernelClass.methods["at_exit"] = &method{owner: s.KernelClass, name: "at_exit", native: atExitFn}
-	s.KernelClass.privateMethods["at_exit"] = true
+	s.ObjectClass.ensureClassMethods()["at_exit"] = &method{owner: s.ObjectClass, name: "at_exit", native: atExitFn}
+	s.ObjectClass.ensurePrivateMethods()["at_exit"] = true
+	s.KernelClass.ensureMethods()["at_exit"] = &method{owner: s.KernelClass, name: "at_exit", native: atExitFn}
+	s.KernelClass.ensurePrivateMethods()["at_exit"] = true
 }
 
 func (s *State) exitStatusFromValue(v Value) (int64, error) {
@@ -3377,10 +3377,10 @@ func (s *State) installSleepLibrary() {
 		{"sleep", sleepFn},
 		{"usleep", usleepFn},
 	} {
-		s.ObjectClass.classMethods[pair.name] = &method{owner: s.ObjectClass, name: pair.name, native: pair.fn}
-		s.ObjectClass.privateMethods[pair.name] = true
-		s.KernelClass.methods[pair.name] = &method{owner: s.KernelClass, name: pair.name, native: pair.fn}
-		s.KernelClass.privateMethods[pair.name] = true
+		s.ObjectClass.ensureClassMethods()[pair.name] = &method{owner: s.ObjectClass, name: pair.name, native: pair.fn}
+		s.ObjectClass.ensurePrivateMethods()[pair.name] = true
+		s.KernelClass.ensureMethods()[pair.name] = &method{owner: s.KernelClass, name: pair.name, native: pair.fn}
+		s.KernelClass.ensurePrivateMethods()[pair.name] = true
 	}
 }
 func (s *State) installRangeExtLibrary() {

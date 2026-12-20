@@ -22,9 +22,9 @@ type fileData struct {
 func (s *State) installFileLibrary() {
 	fileClass := s.FileClass
 	if _, exists := fileClass.constants["ALT_SEPARATOR"]; !exists {
-		fileClass.constants["ALT_SEPARATOR"] = Nil
+		fileClass.ensureConstants()["ALT_SEPARATOR"] = Nil
 	}
-	fileClass.classMethods["read"] = &method{owner: fileClass, name: "read", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["read"] = &method{owner: fileClass, name: "read", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.read expects a path")}
 		}
@@ -41,7 +41,7 @@ func (s *State) installFileLibrary() {
 		}
 		return StringValue(string(data)), nil
 	}}
-	fileClass.classMethods["write"] = &method{owner: fileClass, name: "write", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["write"] = &method{owner: fileClass, name: "write", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if err := s.requireCapability(sandbox.FileWrite); err != nil {
 			return Nil, err
 		}
@@ -54,7 +54,7 @@ func (s *State) installFileLibrary() {
 		}
 		return IntValue(int64(len(data))), nil
 	}}
-	fileClass.classMethods["exist?"] = &method{owner: fileClass, name: "exist?", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["exist?"] = &method{owner: fileClass, name: "exist?", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return False, nil
 		}
@@ -68,7 +68,7 @@ func (s *State) installFileLibrary() {
 		_, err := os.Stat(path)
 		return BoolValue(err == nil), nil
 	}}
-	fileClass.classMethods["size"] = &method{owner: fileClass, name: "size", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["size"] = &method{owner: fileClass, name: "size", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.size expects a path")}
 		}
@@ -85,7 +85,7 @@ func (s *State) installFileLibrary() {
 		}
 		return IntValue(info.Size()), nil
 	}}
-	fileClass.classMethods["delete"] = &method{owner: fileClass, name: "delete", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["delete"] = &method{owner: fileClass, name: "delete", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if err := s.requireCapability(sandbox.FileWrite); err != nil {
 			return Nil, err
 		}
@@ -97,25 +97,25 @@ func (s *State) installFileLibrary() {
 		}
 		return IntValue(0), nil
 	}}
-	fileClass.classMethods["basename"] = &method{owner: fileClass, name: "basename", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["basename"] = &method{owner: fileClass, name: "basename", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.basename expects a path")}
 		}
 		return StringValue(filepath.Base(args[0].ToS())), nil
 	}}
-	fileClass.classMethods["dirname"] = &method{owner: fileClass, name: "dirname", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["dirname"] = &method{owner: fileClass, name: "dirname", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.dirname expects a path")}
 		}
 		return StringValue(filepath.Dir(args[0].ToS())), nil
 	}}
-	fileClass.classMethods["extname"] = &method{owner: fileClass, name: "extname", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["extname"] = &method{owner: fileClass, name: "extname", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.extname expects a path")}
 		}
 		return StringValue(filepath.Ext(args[0].ToS())), nil
 	}}
-	fileClass.classMethods["open"] = &method{owner: fileClass, name: "open", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	fileClass.ensureClassMethods()["open"] = &method{owner: fileClass, name: "open", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "File.open expects a path")}
 		}

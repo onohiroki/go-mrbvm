@@ -21,8 +21,8 @@ func (s *State) installIOLibrary() {
 		"STDERR": stderr,
 		"STDIN":  stdin,
 	} {
-		s.constants[name] = value
-		s.ObjectClass.constants[name] = value
+		s.ensureConstants()[name] = value
+		s.ObjectClass.ensureConstants()[name] = value
 	}
 	s.globals["$stdout"] = stdout
 	s.globals["$stderr"] = stderr

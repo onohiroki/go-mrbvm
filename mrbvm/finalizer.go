@@ -12,7 +12,7 @@ type finalizerEntry struct {
 
 func (s *State) installFinalizerMethods() {
 	module := s.ObjectSpaceModule
-	module.classMethods["define_finalizer"] = &method{owner: module, name: "define_finalizer", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["define_finalizer"] = &method{owner: module, name: "define_finalizer", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 || len(args) > 2 {
 			return Nil, argumentCountError(s, len(args), "1..2")
 		}
@@ -49,7 +49,7 @@ func (s *State) installFinalizerMethods() {
 		entry.procs = append(entry.procs, proc)
 		return ArrayValue([]Value{IntValue(0), proc}), nil
 	}}
-	module.classMethods["undefine_finalizer"] = &method{owner: module, name: "undefine_finalizer", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["undefine_finalizer"] = &method{owner: module, name: "undefine_finalizer", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
 		}

@@ -15,10 +15,10 @@ type timeData struct {
 func (s *State) installTimeClass() {
 	class := s.TimeClass
 	includeModule(class, s.ComparableClass)
-	class.classMethods["now"] = &method{owner: class, name: "now", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["now"] = &method{owner: class, name: "now", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.newTimeValue(s.now()), nil
 	}}
-	class.classMethods["at"] = &method{owner: class, name: "at", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["at"] = &method{owner: class, name: "at", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 || len(args) > 2 {
 			return Nil, argumentCountError(s, len(args), "1..2")
 		}
@@ -165,16 +165,16 @@ func (s *State) installTimeClass() {
 		}
 		return s.newTimeValue(time.Date(year, time.Month(mon), day, hour, min, sec, usec*1000, loc)), nil
 	}
-	class.classMethods["gm"] = &method{owner: class, name: "gm", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["gm"] = &method{owner: class, name: "gm", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return timeFromArgs(args, time.UTC)
 	}}
-	class.classMethods["utc"] = &method{owner: class, name: "utc", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["utc"] = &method{owner: class, name: "utc", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return timeFromArgs(args, time.UTC)
 	}}
-	class.classMethods["local"] = &method{owner: class, name: "local", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["local"] = &method{owner: class, name: "local", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return timeFromArgs(args, time.Local)
 	}}
-	class.classMethods["mktime"] = &method{owner: class, name: "mktime", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["mktime"] = &method{owner: class, name: "mktime", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return timeFromArgs(args, time.Local)
 	}}
 

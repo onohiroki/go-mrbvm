@@ -271,6 +271,13 @@ type State struct {
 
 // New creates a VM state with the minimal core needed to execute VM-0
 // bytecode.
+func (s *State) ensureConstants() map[string]Value {
+	if s.constants == nil {
+		s.constants = make(map[string]Value)
+	}
+	return s.constants
+}
+
 func New(opts Options) *State {
 	stdin := opts.Stdin
 	if stdin == nil {
@@ -341,8 +348,8 @@ func New(opts Options) *State {
 	s.ClassClass = newClass("Class", s.ModuleClass)
 	s.ensureClassObject(s.KernelClass)
 	s.ObjectClass.included = append(s.ObjectClass.included, s.KernelClass)
-	s.ObjectClass.constants["Kernel"] = s.classValue(s.KernelClass)
-	s.constants["Kernel"] = s.classValue(s.KernelClass)
+	s.ObjectClass.ensureConstants()["Kernel"] = s.classValue(s.KernelClass)
+	s.ensureConstants()["Kernel"] = s.classValue(s.KernelClass)
 	s.NumericClass = newClass("Numeric", s.ObjectClass)
 	s.NilClass = newClass("NilClass", s.ObjectClass)
 	s.TrueClass = newClass("TrueClass", s.ObjectClass)
@@ -520,14 +527,14 @@ func New(opts Options) *State {
 				s.noteOperatorVisibility(name)
 				if class.singletonOf != nil {
 					if !class.singletonOf.privateClassMethods[name] {
-						class.singletonOf.privateClassMethods[name] = true
+						class.singletonOf.ensurePrivateClassMethods()[name] = true
 						s.classPrivateCount++
 					}
 					continue
 				}
 				s.copyInheritedMethod(class, name)
 				if !class.privateMethods[name] {
-					class.privateMethods[name] = true
+					class.ensurePrivateMethods()[name] = true
 					s.privateMethodCount++
 				}
 				if class.protectedMethods[name] {
@@ -558,13 +565,13 @@ func New(opts Options) *State {
 				name := arg.String()
 				s.noteOperatorVisibility(name)
 				if class.singletonOf != nil {
-					class.singletonOf.protectedClassMethods[name] = true
+					class.singletonOf.ensureProtectedClassMethods()[name] = true
 					delete(class.singletonOf.privateClassMethods, name)
 					continue
 				}
 				s.copyInheritedMethod(class, name)
 				if !class.protectedMethods[name] {
-					class.protectedMethods[name] = true
+					class.ensureProtectedMethods()[name] = true
 					s.protectedCount++
 				}
 				if class.privateMethods[name] {
@@ -638,11 +645,11 @@ func New(opts Options) *State {
 			if !ok {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+name+"'")}
 			}
-			class.classMethods[name] = m
+			class.ensureClassMethods()[name] = m
 			s.methodGeneration++
 			s.noteOperatorVisibility(name)
 			if !class.privateMethods[name] {
-				class.privateMethods[name] = true
+				class.ensurePrivateMethods()[name] = true
 				s.privateMethodCount++
 			}
 		}
@@ -692,7 +699,7 @@ func New(opts Options) *State {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+name+"'")}
 			}
 			delete(class.methods, name)
-			class.undefMethods[name] = true
+			class.ensureUndefMethods()[name] = true
 			s.methodGeneration++
 		}
 		return self, nil
@@ -716,7 +723,7 @@ func New(opts Options) *State {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+name+"' for class")}
 			}
 			if !class.privateClassMethods[name] {
-				class.privateClassMethods[name] = true
+				class.ensurePrivateClassMethods()[name] = true
 				s.classPrivateCount++
 			}
 		}
@@ -783,14 +790,14 @@ func New(opts Options) *State {
 			}
 			s.methodGeneration++
 			if class.singletonOf != nil {
-				class.singletonOf.classMethods[name] = copied
+				class.singletonOf.ensureClassMethods()[name] = copied
 				if class.defaultVisibility == "private" {
-					class.singletonOf.privateClassMethods[name] = true
+					class.singletonOf.ensurePrivateClassMethods()[name] = true
 				} else if class.defaultVisibility == "protected" {
-					class.singletonOf.protectedClassMethods[name] = true
+					class.singletonOf.ensureProtectedClassMethods()[name] = true
 				}
 			} else {
-				class.methods[name] = copied
+				class.ensureMethods()[name] = copied
 				delete(class.undefMethods, name)
 				class.applyVisibility(name)
 			}
@@ -805,14 +812,14 @@ func New(opts Options) *State {
 			methodValue := &method{owner: class, name: name, irep: data.irep, body: &copyData}
 			s.methodGeneration++
 			if class.singletonOf != nil {
-				class.singletonOf.classMethods[name] = methodValue
+				class.singletonOf.ensureClassMethods()[name] = methodValue
 				if class.defaultVisibility == "private" {
-					class.singletonOf.privateClassMethods[name] = true
+					class.singletonOf.ensurePrivateClassMethods()[name] = true
 				} else if class.defaultVisibility == "protected" {
-					class.singletonOf.protectedClassMethods[name] = true
+					class.singletonOf.ensureProtectedClassMethods()[name] = true
 				}
 			} else {
-				class.methods[name] = methodValue
+				class.ensureMethods()[name] = methodValue
 				delete(class.undefMethods, name)
 				class.applyVisibility(name)
 			}
@@ -845,7 +852,7 @@ func New(opts Options) *State {
 			if _, found := class.constants[name]; !found {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "constant "+name+" not defined")}
 			}
-			class.privateConstants[name] = true
+			class.ensurePrivateConstants()[name] = true
 		}
 		return self, nil
 	})
@@ -885,7 +892,7 @@ func New(opts Options) *State {
 			if _, found := class.constants[name]; !found {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "constant "+name+" not defined")}
 			}
-			class.deprecatedConstants[name] = true
+			class.ensureDeprecatedConstants()[name] = true
 		}
 		return self, nil
 	})
@@ -901,7 +908,7 @@ func New(opts Options) *State {
 		var constantScope *Class
 		if class, ok := s.asClass(target); ok {
 			s.ensureSingletonOfClass(class)
-			methodMap = class.classMethods
+			methodMap = class.ensureClassMethods()
 			constantScope = class.singleton
 		} else {
 			if target.obj.singleton == nil {
@@ -910,7 +917,7 @@ func New(opts Options) *State {
 				target.obj.singleton.isSingleton = true
 				s.ensureClassObject(target.obj.singleton)
 			}
-			methodMap = target.obj.singleton.methods
+			methodMap = target.obj.singleton.ensureMethods()
 			constantScope = target.obj.singleton
 		}
 		for name, m := range module.methods {
@@ -962,8 +969,8 @@ func New(opts Options) *State {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NotImplementedErrorClass, name+"() function is unimplemented on this machine")}
 			}
 			instance := &method{owner: class, name: name, native: fn, notImplemented: true}
-			class.methods[name] = instance
-			class.classMethods[name] = &method{owner: class, name: name, native: fn, notImplemented: true}
+			class.ensureMethods()[name] = instance
+			class.ensureClassMethods()[name] = &method{owner: class, name: name, native: fn, notImplemented: true}
 			s.methodGeneration++
 		}
 		return Nil, nil
@@ -1051,14 +1058,14 @@ func New(opts Options) *State {
 		return Nil, nil
 	})
 	if !s.ObjectClass.privateMethods["initialize"] {
-		s.ObjectClass.privateMethods["initialize"] = true
+		s.ObjectClass.ensurePrivateMethods()["initialize"] = true
 		s.privateMethodCount++
 	}
 	s.ObjectClass.define("respond_to_missing?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return False, nil
 	})
 	if !s.ObjectClass.privateMethods["respond_to_missing?"] {
-		s.ObjectClass.privateMethods["respond_to_missing?"] = true
+		s.ObjectClass.ensurePrivateMethods()["respond_to_missing?"] = true
 		s.privateMethodCount++
 	}
 
@@ -1110,28 +1117,28 @@ func New(opts Options) *State {
 		"Process":                s.ProcessModule,
 	} {
 		value := s.classValue(class)
-		s.constants[name] = value
-		s.ObjectClass.constants[name] = value
+		s.ensureConstants()[name] = value
+		s.ObjectClass.ensureConstants()[name] = value
 	}
 
-	s.FloatClass.constants["INFINITY"] = FloatValue(math.Inf(1))
-	s.FloatClass.constants["NAN"] = FloatValue(math.NaN())
-	s.constants["RUBY_VERSION"] = frozenString("4.1")
-	s.constants["RUBY_ENGINE_VERSION"] = frozenString("4.1.1")
-	s.constants["MRUBY_VERSION"] = frozenString("4.1.1")
-	s.constants["MRUBY_RELEASE_NO"] = IntValue(40101)
-	s.constants["MRUBY_RELEASE_DATE"] = frozenString("2026-12-10")
-	s.constants["MRUBY_REVISION"] = frozenString("HEAD")
-	s.constants["MRUBY_PLATFORM"] = frozenString(runtime.GOARCH + "-" + runtime.GOOS)
-	s.constants["MRUBY_DESCRIPTION"] = frozenString("mruby 4.1.1 (2026-12-10)")
-	s.constants["MRUBY_COPYRIGHT"] = frozenString("mruby - Copyright (c) 2010-2026 mruby developers")
+	s.FloatClass.ensureConstants()["INFINITY"] = FloatValue(math.Inf(1))
+	s.FloatClass.ensureConstants()["NAN"] = FloatValue(math.NaN())
+	s.ensureConstants()["RUBY_VERSION"] = frozenString("4.1")
+	s.ensureConstants()["RUBY_ENGINE_VERSION"] = frozenString("4.1.1")
+	s.ensureConstants()["MRUBY_VERSION"] = frozenString("4.1.1")
+	s.ensureConstants()["MRUBY_RELEASE_NO"] = IntValue(40101)
+	s.ensureConstants()["MRUBY_RELEASE_DATE"] = frozenString("2026-12-10")
+	s.ensureConstants()["MRUBY_REVISION"] = frozenString("HEAD")
+	s.ensureConstants()["MRUBY_PLATFORM"] = frozenString(runtime.GOARCH + "-" + runtime.GOOS)
+	s.ensureConstants()["MRUBY_DESCRIPTION"] = frozenString("mruby 4.1.1 (2026-12-10)")
+	s.ensureConstants()["MRUBY_COPYRIGHT"] = frozenString("mruby - Copyright (c) 2010-2026 mruby developers")
 	s.TopSelf = ObjectValue(&Object{class: s.ObjectClass})
 	s.ObjectClass.define("puts", s.kernelPuts)
 	s.ObjectClass.define("print", s.kernelPrint)
 	s.ObjectClass.define("p", s.kernelP)
 	s.ObjectClass.define("raise", s.kernelRaise)
 	s.ObjectClass.define("fail", s.kernelRaise)
-	s.ExceptionClass.classMethods["exception"] = &method{owner: s.ExceptionClass, name: "exception", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	s.ExceptionClass.ensureClassMethods()["exception"] = &method{owner: s.ExceptionClass, name: "exception", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		class, ok := s.asClass(self)
 		if !ok {
 			class = s.ExceptionClass
@@ -1245,7 +1252,7 @@ func New(opts Options) *State {
 	s.arrayIndexBuiltin = s.ArrayClass.methods["[]"]
 	s.ArrayClass.define("+", s.arrayPlusMethod)
 	s.ArrayClass.define("*", s.arrayRepeatMethod)
-	s.ArrayClass.classMethods["[]"] = &method{owner: s.ArrayClass, name: "[]", native: s.arrayClassBracketMethod}
+	s.ArrayClass.ensureClassMethods()["[]"] = &method{owner: s.ArrayClass, name: "[]", native: s.arrayClassBracketMethod}
 	s.ArrayClass.define("length", s.arrayLengthMethod)
 	s.ArrayClass.define("size", s.arrayLengthMethod)
 	s.ArrayClass.define("to_a", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -1279,10 +1286,10 @@ func New(opts Options) *State {
 	s.ArrayClass.define("<<", s.arrayPushMethod)
 	s.ArrayClass.define("push", s.arrayPushMethod)
 	s.ArrayClass.define("[]=", s.arraySetMethod)
-	s.arraySetBuiltin = s.ArrayClass.methods["[]="]
+	s.arraySetBuiltin = s.ArrayClass.ensureMethods()["[]="]
 	s.HashClass.define("[]=", s.hashSetMethod)
 	s.ProcClass.define("call", s.procCallMethod)
-	s.ProcClass.classMethods["new"] = &method{owner: s.ProcClass, name: "new", native: s.kernelProcMethod}
+	s.ProcClass.ensureClassMethods()["new"] = &method{owner: s.ProcClass, name: "new", native: s.kernelProcMethod}
 	s.ObjectClass.define("respond_to?", s.objectRespondToMethod)
 	s.ObjectClass.define("dup", s.objectDupMethod)
 	s.ObjectClass.define("nil?", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -1372,7 +1379,7 @@ func New(opts Options) *State {
 			continue
 		}
 		if _, ok := s.ModuleClass.methods[name]; !ok {
-			s.ModuleClass.methods[name] = m
+			s.ModuleClass.ensureMethods()[name] = m
 		}
 	}
 	rootData := &fiberData{ch: make(chan fiberEvent), status: fiberRunning, storage: HashValue(nil)}
@@ -1424,9 +1431,9 @@ func New(opts Options) *State {
 	s.markBuiltinOperatorMethods()
 	s.bopRedefined = false
 	s.hashIndexBuiltin = s.HashClass.methods["[]"]
-	s.hashSetBuiltin = s.HashClass.methods["[]="]
+	s.hashSetBuiltin = s.HashClass.ensureMethods()["[]="]
 	s.stringIndexBuiltin = s.StringClass.methods["[]"]
-	s.stringSetBuiltin = s.StringClass.methods["[]="]
+	s.stringSetBuiltin = s.StringClass.ensureMethods()["[]="]
 	s.stringPlusBuiltin = s.StringClass.methods["+"]
 	s.instructionCount = 0
 	s.startTime = time.Now()
@@ -1555,7 +1562,7 @@ func (s *State) moduleAutoloadMethod(ctx context.Context, self Value, args []Val
 	if _, found := findConstantValue(class, name, true); found {
 		return Nil, nil
 	}
-	class.autoloads[name] = path
+	class.ensureAutoloads()[name] = path
 	return Nil, nil
 }
 
@@ -1592,14 +1599,14 @@ func constantPath(class *Class, name string) string {
 func (s *State) resolveAutoload(ctx context.Context, owner *Class, name, path string) error {
 	delete(owner.autoloads, name)
 	if _, found := s.classOf(s.TopSelf).lookup("require"); !found {
-		owner.autoloads[name] = path
+		owner.ensureAutoloads()[name] = path
 		return &unwindSignal{
 			kind:  unwindException,
 			value: newException(s.NotImplementedErrorClass, "no Kernel#require to load "+constantPath(owner, name)),
 		}
 	}
 	if _, err := s.call(ctx, s.TopSelf, "require", []Value{StringValue(path)}, Nil, Nil); err != nil {
-		owner.autoloads[name] = path
+		owner.ensureAutoloads()[name] = path
 		return err
 	}
 	if _, found := findConstantValue(owner, name, true); !found {
@@ -1740,12 +1747,12 @@ func (s *State) classAttrAccessorMethod(ctx context.Context, self Value, args []
 func includeModule(class, module *Class) {
 	for name, method := range module.methods {
 		if _, exists := class.methods[name]; !exists {
-			class.methods[name] = method
+			class.ensureMethods()[name] = method
 		}
 	}
 	for name, value := range module.constants {
 		if _, exists := class.constants[name]; !exists {
-			class.constants[name] = value
+			class.ensureConstants()[name] = value
 		}
 	}
 	found := false
@@ -1771,7 +1778,7 @@ func (s *State) copyInheritedMethod(class *Class, name string) {
 	if m, found := class.lookup(name); found {
 		copied := *m
 		copied.owner = class
-		class.methods[name] = &copied
+		class.ensureMethods()[name] = &copied
 		s.methodGeneration++
 	}
 }
@@ -2219,9 +2226,9 @@ func (s *State) classConstSetMethod(ctx context.Context, self Value, args []Valu
 			s.renameClassConstant(target, path)
 		}
 	}
-	class.constants[name] = args[1]
+	class.ensureConstants()[name] = args[1]
 	if class == s.ObjectClass {
-		s.constants[name] = args[1]
+		s.ensureConstants()[name] = args[1]
 	}
 	return args[1], nil
 }
@@ -2458,7 +2465,7 @@ func (s *State) classAliasMethod(ctx context.Context, self Value, args []Value, 
 		if !ok {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+oldName+"'")}
 		}
-		class.singletonOf.classMethods[newName] = m
+		class.singletonOf.ensureClassMethods()[newName] = m
 		s.methodGeneration++
 		s.noteOperatorDefinition(newName)
 		s.noteOperatorDefinition(oldName)
@@ -2472,12 +2479,12 @@ func (s *State) classAliasMethod(ctx context.Context, self Value, args []Value, 
 	if owner == nil {
 		owner = class
 	}
-	class.methods[newName] = m
+	class.ensureMethods()[newName] = m
 	s.methodGeneration++
 	if owner.privateMethods[oldName] {
-		class.privateMethods[newName] = true
+		class.ensurePrivateMethods()[newName] = true
 	} else if owner.protectedMethods[oldName] {
-		class.protectedMethods[newName] = true
+		class.ensureProtectedMethods()[newName] = true
 	}
 	s.noteOperatorDefinition(newName)
 	s.noteOperatorDefinition(oldName)
@@ -2730,9 +2737,9 @@ func (s *State) classOp(ctx context.Context, outerValue, superValue Value, name 
 			class.lexicalOuter = outer
 		}
 		s.ensureClassObject(class)
-		outer.constants[name] = s.classValue(class)
+		outer.ensureConstants()[name] = s.classValue(class)
 		if outer == s.ObjectClass {
-			s.constants[name] = s.classValue(class)
+			s.ensureConstants()[name] = s.classValue(class)
 		}
 		if isClass && super != nil {
 			if _, err := s.call(ctx, s.classValue(super), "inherited", []Value{s.classValue(class)}, Nil, Nil); err != nil {
@@ -2850,7 +2857,7 @@ func (s *State) classPrependMethod(ctx context.Context, self Value, args []Value
 
 func (s *State) includeFeatures(base, module *Class, prepend bool) {
 	for name := range module.privateMethods {
-		base.privateMethods[name] = true
+		base.ensurePrivateMethods()[name] = true
 		s.noteOperatorVisibility(name)
 	}
 	if prepend {
@@ -4278,6 +4285,9 @@ func (s *State) hashSetMethod(ctx context.Context, self Value, args []Value, kw 
 }
 
 func copyClassMap(source map[string]*method) map[string]*method {
+	if len(source) == 0 {
+		return nil
+	}
 	target := make(map[string]*method, len(source))
 	for name, m := range source {
 		target[name] = m
@@ -4286,6 +4296,9 @@ func copyClassMap(source map[string]*method) map[string]*method {
 }
 
 func copyOwnedClassMap(source map[string]*method, owner *Class) map[string]*method {
+	if len(source) == 0 {
+		return nil
+	}
 	target := make(map[string]*method, len(source))
 	for name, m := range source {
 		copied := *m
@@ -4296,6 +4309,9 @@ func copyOwnedClassMap(source map[string]*method, owner *Class) map[string]*meth
 }
 
 func copyBoolMap(source map[string]bool) map[string]bool {
+	if len(source) == 0 {
+		return nil
+	}
 	target := make(map[string]bool, len(source))
 	for name, value := range source {
 		target[name] = value
@@ -4304,6 +4320,9 @@ func copyBoolMap(source map[string]bool) map[string]bool {
 }
 
 func copyConstants(source map[string]Value) map[string]Value {
+	if len(source) == 0 {
+		return nil
+	}
 	target := make(map[string]Value, len(source))
 	for name, value := range source {
 		target[name] = value
@@ -5667,9 +5686,9 @@ func (s *State) installKernelModuleFunctions() {
 		"Integer", "Float", "String", "Array", "Hash", "rand", "srand", "__method__", "__callee__", "sprintf", "format"}
 	for _, name := range names {
 		if m, ok := s.ObjectClass.methods[name]; ok {
-			s.KernelClass.classMethods[name] = m
+			s.KernelClass.ensureClassMethods()[name] = m
 			if !s.ObjectClass.privateMethods[name] {
-				s.ObjectClass.privateMethods[name] = true
+				s.ObjectClass.ensurePrivateMethods()[name] = true
 				s.privateMethodCount++
 			}
 		}

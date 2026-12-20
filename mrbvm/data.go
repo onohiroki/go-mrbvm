@@ -8,7 +8,7 @@ import (
 
 func (s *State) installDataLibrary() {
 	class := s.DataClass
-	class.classMethods["define"] = &method{owner: class, name: "define", native: s.dataDefineMethod}
+	class.ensureClassMethods()["define"] = &method{owner: class, name: "define", native: s.dataDefineMethod}
 }
 
 func classIsData(class *Class) bool {
@@ -51,7 +51,7 @@ func (s *State) dataDefineMethod(ctx context.Context, self Value, args []Value, 
 		}
 		s.renameClassConstant(created, "Data::"+name)
 		created.lexicalOuter = s.DataClass
-		s.DataClass.constants[name] = s.classValue(created)
+		s.DataClass.ensureConstants()[name] = s.classValue(created)
 	}
 
 	for index, member := range members {
@@ -69,10 +69,10 @@ func (s *State) dataDefineMethod(ctx context.Context, self Value, args []Value, 
 	for i, member := range members {
 		memberSymbols[i] = SymbolValue(member)
 	}
-	created.classMethods["members"] = &method{owner: created, name: "members", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	created.ensureClassMethods()["members"] = &method{owner: created, name: "members", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return ArrayValue(append([]Value(nil), memberSymbols...)), nil
 	}}
-	created.classMethods["new"] = &method{owner: created, name: "new", native: s.dataNewMethod}
+	created.ensureClassMethods()["new"] = &method{owner: created, name: "new", native: s.dataNewMethod}
 
 	if !block.IsNil() {
 		saved := created.defaultVisibility

@@ -52,16 +52,16 @@ func (s *State) installEnumerableExtensionLibrary() {
 	s.ObjectClass.define("loop", s.kernelLoopMethod)
 	for _, name := range names {
 		if m, ok := class.methods[name]; ok {
-			s.RangeClass.methods[name] = m
-			s.EnumeratorClass.methods[name] = m
+			s.RangeClass.ensureMethods()[name] = m
+			s.EnumeratorClass.ensureMethods()[name] = m
 			if _, exists := s.HashClass.methods[name]; !exists {
-				s.HashClass.methods[name] = m
+				s.HashClass.ensureMethods()[name] = m
 			}
 		}
 	}
 	for _, name := range []string{"count", "all?", "any?"} {
 		if m, ok := class.methods[name]; ok {
-			s.RangeClass.methods[name] = m
+			s.RangeClass.ensureMethods()[name] = m
 		}
 	}
 }

@@ -70,7 +70,7 @@ type fiberContextKey struct{}
 
 func (s *State) installFiberClass() {
 	class := s.FiberClass
-	class.classMethods["new"] = &method{owner: class, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["new"] = &method{owner: class, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if block.IsNil() {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "Fiber.new requires a block")}
 		}
@@ -90,8 +90,8 @@ func (s *State) installFiberClass() {
 		data.self = value
 		return value, nil
 	}}
-	class.classMethods["yield"] = &method{owner: class, name: "yield", native: s.fiberYieldMethod}
-	class.classMethods["current"] = &method{owner: class, name: "current", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["yield"] = &method{owner: class, name: "yield", native: s.fiberYieldMethod}
+	class.ensureClassMethods()["current"] = &method{owner: class, name: "current", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if data := fiberFromContext(ctx); data != nil {
 			return data.self, nil
 		}
@@ -130,7 +130,7 @@ func (s *State) installFiberClass() {
 		}
 		return BoolValue(identicalValue(self, args[0])), nil
 	})
-	class.classMethods["[]"] = &method{owner: class, name: "[]", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["[]"] = &method{owner: class, name: "[]", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
 		}
@@ -152,7 +152,7 @@ func (s *State) installFiberClass() {
 		}
 		return data.entries[index].value, nil
 	}}
-	class.classMethods["[]="] = &method{owner: class, name: "[]=", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["[]="] = &method{owner: class, name: "[]=", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
@@ -628,7 +628,7 @@ func (s *State) fiberInitialStorage(ctx context.Context, kw Value) (Value, error
 
 func (s *State) installFiberStorage() {
 	class := s.ProcClass
-	class.classMethods["c_tunnel"] = &method{owner: class, name: "c_tunnel", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["c_tunnel"] = &method{owner: class, name: "c_tunnel", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if block.IsNil() {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.LocalJumpErrorClass, "no block given")}
 		}

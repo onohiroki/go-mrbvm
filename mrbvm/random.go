@@ -165,13 +165,13 @@ func (s *State) installRandomLibrary() {
 		return s.randomBytes(&data.rng, args)
 	})
 
-	class.classMethods["rand"] = &method{owner: class, name: "rand", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["rand"] = &method{owner: class, name: "rand", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.randomRandImpl(&s.random, false, args)
 	}}
-	class.classMethods["srand"] = &method{owner: class, name: "srand", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["srand"] = &method{owner: class, name: "srand", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.randomSrand(&s.random, args)
 	}}
-	class.classMethods["bytes"] = &method{owner: class, name: "bytes", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["bytes"] = &method{owner: class, name: "bytes", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.randomBytes(&s.random, args)
 	}}
 

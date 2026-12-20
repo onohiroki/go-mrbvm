@@ -42,25 +42,25 @@ type matchData struct {
 
 func (s *State) installRegexpClass() {
 	class := s.RegexpClass
-	class.constants["IGNORECASE"] = IntValue(regexpIgnoreCase)
-	class.constants["EXTENDED"] = IntValue(regexpExtended)
-	class.constants["MULTILINE"] = IntValue(regexpMultiline)
-	class.constants["FIXEDENCODING"] = IntValue(16)
-	class.constants["NOENCODING"] = IntValue(32)
+	class.ensureConstants()["IGNORECASE"] = IntValue(regexpIgnoreCase)
+	class.ensureConstants()["EXTENDED"] = IntValue(regexpExtended)
+	class.ensureConstants()["MULTILINE"] = IntValue(regexpMultiline)
+	class.ensureConstants()["FIXEDENCODING"] = IntValue(16)
+	class.ensureConstants()["NOENCODING"] = IntValue(32)
 	// regexp2 bounds its work with a match timeout rather than the
 	// backtracking stack and step limits the C engine exposes. The names are
 	// kept for programs that read them; a limit of one makes the checks that
 	// size a pattern from them take their skip branch.
-	class.constants["STACK_LIMIT"] = IntValue(1)
-	class.constants["STEP_LIMIT"] = IntValue(1)
+	class.ensureConstants()["STACK_LIMIT"] = IntValue(1)
+	class.ensureConstants()["STEP_LIMIT"] = IntValue(1)
 
-	class.classMethods["compile"] = &method{owner: class, name: "compile", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["compile"] = &method{owner: class, name: "compile", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.classNewMethod(ctx, self, args, kw, block)
 	}}
-	class.classMethods["escape"] = &method{owner: class, name: "escape", native: s.regexpEscapeMethod}
-	class.classMethods["quote"] = &method{owner: class, name: "quote", native: s.regexpEscapeMethod}
-	class.classMethods["union"] = &method{owner: class, name: "union", native: s.regexpUnionMethod}
-	class.classMethods["last_match"] = &method{owner: class, name: "last_match", native: s.regexpLastMatchMethod}
+	class.ensureClassMethods()["escape"] = &method{owner: class, name: "escape", native: s.regexpEscapeMethod}
+	class.ensureClassMethods()["quote"] = &method{owner: class, name: "quote", native: s.regexpEscapeMethod}
+	class.ensureClassMethods()["union"] = &method{owner: class, name: "union", native: s.regexpUnionMethod}
+	class.ensureClassMethods()["last_match"] = &method{owner: class, name: "last_match", native: s.regexpLastMatchMethod}
 
 	class.define("initialize", s.regexpInitializeMethod)
 	class.define("initialize_copy", s.regexpInitializeCopyMethod)

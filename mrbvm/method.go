@@ -29,8 +29,8 @@ func (s *State) installMethodClasses() {
 	noNew := func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
 	}
-	methodClass.classMethods["new"] = &method{owner: methodClass, name: "new", native: noNew}
-	unboundClass.classMethods["new"] = &method{owner: unboundClass, name: "new", native: noNew}
+	methodClass.ensureClassMethods()["new"] = &method{owner: methodClass, name: "new", native: noNew}
+	unboundClass.ensureClassMethods()["new"] = &method{owner: unboundClass, name: "new", native: noNew}
 
 	methodClass.define("call", s.methodCallMethod)
 	methodClass.define("[]", s.methodCallMethod)

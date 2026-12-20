@@ -72,8 +72,8 @@ func (s *State) installErrnoLibrary() {
 	module := s.ErrnoModule
 	s.ensureClassObject(module)
 	moduleValue := s.classValue(module)
-	s.constants["Errno"] = moduleValue
-	s.ObjectClass.constants["Errno"] = moduleValue
+	s.ensureConstants()["Errno"] = moduleValue
+	s.ObjectClass.ensureConstants()["Errno"] = moduleValue
 
 	s.ensureClassObject(s.SystemCallErrorClass)
 	s.SystemCallErrorClass.define("errno", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -86,7 +86,7 @@ func (s *State) installErrnoLibrary() {
 		}
 		return value, nil
 	})
-	s.SystemCallErrorClass.classMethods["new"] = &method{owner: s.SystemCallErrorClass, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	s.SystemCallErrorClass.ensureClassMethods()["new"] = &method{owner: s.SystemCallErrorClass, name: "new", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		class, ok := s.asClass(self)
 		if !ok || !s.classIsSubclass(class, s.SystemCallErrorClass) {
 			class = s.SystemCallErrorClass
@@ -131,8 +131,8 @@ func (s *State) installErrnoLibrary() {
 	for _, entry := range errnoNames {
 		class := newClass("Errno::"+entry.name, s.SystemCallErrorClass)
 		s.ensureClassObject(class)
-		class.constants["Errno"] = IntValue(entry.code)
+		class.ensureConstants()["Errno"] = IntValue(entry.code)
 		s.errnoClasses[entry.code] = class
-		module.constants[entry.name] = s.classValue(class)
+		module.ensureConstants()[entry.name] = s.classValue(class)
 	}
 }

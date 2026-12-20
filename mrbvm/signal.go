@@ -45,10 +45,10 @@ func (s *State) installSignalLibrary() {
 	module.isModule = true
 	s.ensureClassObject(module)
 	value := s.classValue(module)
-	s.constants["Signal"] = value
-	s.ObjectClass.constants["Signal"] = value
+	s.ensureConstants()["Signal"] = value
+	s.ObjectClass.ensureConstants()["Signal"] = value
 
-	module.classMethods["signame"] = &method{owner: module, name: "signame", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["signame"] = &method{owner: module, name: "signame", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
 		}
@@ -63,7 +63,7 @@ func (s *State) installSignalLibrary() {
 		}
 		return Nil, nil
 	}}
-	module.classMethods["list"] = &method{owner: module, name: "list", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["list"] = &method{owner: module, name: "list", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		entries := signalTable()
 		pairs := make([]hashEntry, len(entries))
 		for i, entry := range entries {

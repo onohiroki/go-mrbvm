@@ -29,8 +29,8 @@ func (s *State) DefineClass(name string, super *Class, configure func(*Class)) *
 	class := newClass(name, super)
 	s.ensureClassObject(class)
 	value := s.classValue(class)
-	s.constants[name] = value
-	s.ObjectClass.constants[name] = value
+	s.ensureConstants()[name] = value
+	s.ObjectClass.ensureConstants()[name] = value
 	if configure != nil {
 		configure(class)
 	}
@@ -43,8 +43,8 @@ func (s *State) DefineModule(name string, configure func(*Class)) *Class {
 	module := newClass(name, nil)
 	s.ensureClassObject(module)
 	value := s.classValue(module)
-	s.constants[name] = value
-	s.ObjectClass.constants[name] = value
+	s.ensureConstants()[name] = value
+	s.ObjectClass.ensureConstants()[name] = value
 	if configure != nil {
 		configure(module)
 	}
@@ -57,9 +57,9 @@ func (s *State) DefineConst(scope *Class, name string, value Value) {
 	if scope == nil {
 		scope = s.ObjectClass
 	}
-	scope.constants[name] = value
+	scope.ensureConstants()[name] = value
 	if scope == s.ObjectClass {
-		s.constants[name] = value
+		s.ensureConstants()[name] = value
 	}
 }
 
@@ -96,14 +96,14 @@ func (c *Class) DefineClassMethod(name string, fn Func) {
 	if c.state != nil {
 		c.state.methodGeneration++
 	}
-	c.classMethods[name] = &method{owner: c, name: name, native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	c.ensureClassMethods()[name] = &method{owner: c, name: name, native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return fn(ctx, stateFromClass(c), self, args, block)
 	}}
 }
 
 // SetConst defines a constant directly on the class.
 func (c *Class) SetConst(name string, value Value) {
-	c.constants[name] = value
+	c.ensureConstants()[name] = value
 }
 
 // Name returns the class name.

@@ -12,9 +12,9 @@ func (s *State) installMathLibrary() {
 	class := s.MathClass
 	domainError := newClass("DomainError", s.StandardErrorClass)
 	s.ensureClassObject(domainError)
-	class.constants["DomainError"] = s.classValue(domainError)
-	class.constants["PI"] = FloatValue(math.Pi)
-	class.constants["E"] = FloatValue(math.E)
+	class.ensureConstants()["DomainError"] = s.classValue(domainError)
+	class.ensureConstants()["PI"] = FloatValue(math.Pi)
+	class.ensureConstants()["E"] = FloatValue(math.E)
 
 	mathError := func(name string) error {
 		return &unwindSignal{kind: unwindException, value: newException(domainError, "Numerical argument is out of domain - "+name)}
@@ -38,7 +38,7 @@ func (s *State) installMathLibrary() {
 		return converted.Float(), nil
 	}
 	unary := func(name string, fn func(float64) float64, check func(float64) bool) {
-		class.classMethods[name] = &method{owner: class, name: name, native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+		class.ensureClassMethods()[name] = &method{owner: class, name: name, native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 			if len(args) != 1 {
 				return Nil, argumentCountError(s, len(args), "1")
 			}
@@ -74,7 +74,7 @@ func (s *State) installMathLibrary() {
 	unary("erf", math.Erf, nil)
 	unary("erfc", math.Erfc, nil)
 
-	class.classMethods["atan2"] = &method{owner: class, name: "atan2", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["atan2"] = &method{owner: class, name: "atan2", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
@@ -88,7 +88,7 @@ func (s *State) installMathLibrary() {
 		}
 		return FloatValue(math.Atan2(y, x)), nil
 	}}
-	class.classMethods["hypot"] = &method{owner: class, name: "hypot", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["hypot"] = &method{owner: class, name: "hypot", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
@@ -102,7 +102,7 @@ func (s *State) installMathLibrary() {
 		}
 		return FloatValue(math.Hypot(x, y)), nil
 	}}
-	class.classMethods["log"] = &method{owner: class, name: "log", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["log"] = &method{owner: class, name: "log", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 || len(args) > 2 {
 			return Nil, argumentCountError(s, len(args), "1..2")
 		}
@@ -125,7 +125,7 @@ func (s *State) installMathLibrary() {
 		}
 		return FloatValue(math.Log(x)), nil
 	}}
-	class.classMethods["frexp"] = &method{owner: class, name: "frexp", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["frexp"] = &method{owner: class, name: "frexp", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 1 {
 			return Nil, argumentCountError(s, len(args), "1")
 		}
@@ -136,7 +136,7 @@ func (s *State) installMathLibrary() {
 		frac, exp := math.Frexp(x)
 		return ArrayValue([]Value{FloatValue(frac), IntValue(int64(exp))}), nil
 	}}
-	class.classMethods["ldexp"] = &method{owner: class, name: "ldexp", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["ldexp"] = &method{owner: class, name: "ldexp", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}

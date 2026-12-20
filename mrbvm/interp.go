@@ -655,7 +655,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			a := irep.Syms[in.Operands[0]]
 			b := irep.Syms[in.Operands[1]]
 			if m, ok := targetClass.lookup(b); ok {
-				targetClass.methods[a] = m
+				targetClass.ensureMethods()[a] = m
 				s.methodGeneration++
 			} else {
 				sig := &unwindSignal{kind: unwindException, value: s.newNameError(b, s.classValue(targetClass))}
@@ -686,7 +686,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 			}
 			delete(targetClass.methods, name)
-			targetClass.undefMethods[name] = true
+			targetClass.ensureUndefMethods()[name] = true
 			s.methodGeneration++
 
 		case bytecode.OpSCLASS:
@@ -766,13 +766,13 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			targetClass.defineIrep(name, irep.Reps[childIndex])
 			if targetClass == s.ObjectClass && s.TopSelf.obj != nil && self.obj == s.TopSelf.obj {
 				if !targetClass.privateMethods[name] {
-					targetClass.privateMethods[name] = true
+					targetClass.ensurePrivateMethods()[name] = true
 					s.privateMethodCount++
 				}
 				delete(targetClass.protectedMethods, name)
 			}
 			if targetClass.bodyMethods != nil {
-				targetClass.bodyMethods[name] = true
+				targetClass.ensureBodyMethods()[name] = true
 			}
 			if err := s.notifyMethodDefinition(ctx, targetClass, name); err != nil {
 				np, rv, done, fatal := dispatch(err, in.Offset)
@@ -1043,9 +1043,9 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			s.nameClassConstant(regs[in.Operands[0]], constTarget, name)
 			if constTarget == s.ObjectClass {
-				s.constants[name] = regs[in.Operands[0]]
+				s.ensureConstants()[name] = regs[in.Operands[0]]
 			}
-			constTarget.constants[name] = regs[in.Operands[0]]
+			constTarget.ensureConstants()[name] = regs[in.Operands[0]]
 			delete(constTarget.autoloads, name)
 			s.definedKind, s.definedSet, s.definedNil = "assignment", true, false
 		case bytecode.OpGETMCNST:
@@ -1137,7 +1137,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			name := irep.Syms[in.Operands[1]]
 			s.nameClassConstant(regs[a], class, name)
-			class.constants[name] = regs[a]
+			class.ensureConstants()[name] = regs[a]
 			delete(class.autoloads, name)
 			s.definedKind, s.definedSet, s.definedNil = "assignment", true, false
 
@@ -2775,7 +2775,7 @@ func (s *State) setClassVar(class *Class, name string, value Value) error {
 	if err := s.ensureMutable(s.classValue(owner)); err != nil {
 		return err
 	}
-	owner.classVars[name] = value
+	owner.ensureClassVars()[name] = value
 	return nil
 }
 

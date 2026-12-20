@@ -86,7 +86,7 @@ func (s *State) installMetaprogLibrary() {
 	module.define("protected_method_defined?", s.metaprogMethodDefinedMethod("protected"))
 	module.define("remove_method", s.metaprogRemoveMethod)
 	module.define("remove_class_variable", s.metaprogRemoveClassVariableMethod)
-	module.classMethods["nesting"] = &method{owner: s.ModuleClass, name: "nesting", native: s.metaprogNestingMethod}
+	module.ensureClassMethods()["nesting"] = &method{owner: s.ModuleClass, name: "nesting", native: s.metaprogNestingMethod}
 	s.ClassClass.define("remove_method", s.metaprogRemoveMethod)
 }
 
@@ -405,7 +405,7 @@ func (s *State) metaprogDefineSingletonMethod(ctx context.Context, self Value, a
 			if copied.originalName == "" {
 				copied.originalName = data.method.name
 			}
-			class.classMethods[name] = &copied
+			class.ensureClassMethods()[name] = &copied
 			s.methodGeneration++
 			if err := s.notifyMethodDefinition(ctx, class, name); err != nil {
 				return Nil, err
@@ -416,7 +416,7 @@ func (s *State) metaprogDefineSingletonMethod(ctx context.Context, self Value, a
 		if err != nil {
 			return Nil, err
 		}
-		singleton.methods[name] = copied
+		singleton.ensureMethods()[name] = copied
 		s.methodGeneration++
 		if err := s.notifyMethodDefinition(ctx, singleton, name); err != nil {
 			return Nil, err
@@ -428,14 +428,14 @@ func (s *State) metaprogDefineSingletonMethod(ctx context.Context, self Value, a
 		copyData.mid = name
 		if class, isClass := s.asClass(self); isClass {
 			methodValue := &method{owner: class, name: name, irep: data.irep, body: &copyData}
-			class.classMethods[name] = methodValue
+			class.ensureClassMethods()[name] = methodValue
 			s.methodGeneration++
 			if err := s.notifyMethodDefinition(ctx, class, name); err != nil {
 				return Nil, err
 			}
 		} else {
 			methodValue := &method{owner: singleton, name: name, irep: data.irep, body: &copyData}
-			singleton.methods[name] = methodValue
+			singleton.ensureMethods()[name] = methodValue
 			s.methodGeneration++
 			if err := s.notifyMethodDefinition(ctx, singleton, name); err != nil {
 				return Nil, err
@@ -518,7 +518,7 @@ func (s *State) metaprogClassVariableSetMethod(ctx context.Context, self Value, 
 	if err := s.ensureMutable(s.classValue(owner)); err != nil {
 		return Nil, err
 	}
-	owner.classVars[name] = args[1]
+	owner.ensureClassVars()[name] = args[1]
 	return args[1], nil
 }
 

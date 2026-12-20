@@ -25,21 +25,21 @@ func (s *State) installEnumeratorLibrary() {
 	class.define("initialize_copy", s.enumeratorDupMethod)
 	class.define("initialize", s.enumeratorInitializeMethod)
 
-	class.classMethods["new"] = &method{owner: class, name: "new", native: s.enumeratorNewMethod}
-	class.classMethods["produce"] = &method{owner: class, name: "produce", native: s.enumeratorProduceMethod}
+	class.ensureClassMethods()["new"] = &method{owner: class, name: "new", native: s.enumeratorNewMethod}
+	class.ensureClassMethods()["produce"] = &method{owner: class, name: "produce", native: s.enumeratorProduceMethod}
 
 	yielder := newClass("Enumerator::Yielder", s.ObjectClass)
 	s.ensureClassObject(yielder)
-	s.EnumeratorClass.constants["Yielder"] = s.classValue(yielder)
-	yielder.classMethods["new"] = &method{owner: yielder, name: "new", native: s.yielderNewMethod}
+	s.EnumeratorClass.ensureConstants()["Yielder"] = s.classValue(yielder)
+	yielder.ensureClassMethods()["new"] = &method{owner: yielder, name: "new", native: s.yielderNewMethod}
 	yielder.define("yield", s.yielderYieldMethod)
 	yielder.define("<<", s.yielderPushMethod)
 	yielder.define("call", s.yielderYieldMethod)
 
 	generator := newClass("Enumerator::Generator", s.ObjectClass)
 	s.ensureClassObject(generator)
-	s.EnumeratorClass.constants["Generator"] = s.classValue(generator)
-	generator.classMethods["new"] = &method{owner: generator, name: "new", native: s.generatorNewMethod}
+	s.EnumeratorClass.ensureConstants()["Generator"] = s.classValue(generator)
+	generator.ensureClassMethods()["new"] = &method{owner: generator, name: "new", native: s.generatorNewMethod}
 	generator.define("each", s.generatorEachMethod)
 	generator.define("dup", s.generatorDupMethod)
 	generator.define("initialize_copy", s.generatorDupMethod)

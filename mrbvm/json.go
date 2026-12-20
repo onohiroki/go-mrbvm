@@ -9,7 +9,7 @@ import (
 
 func (s *State) installJSONModule() {
 	module := s.JSONClass
-	module.classMethods["parse"] = &method{owner: module, name: "parse", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["parse"] = &method{owner: module, name: "parse", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "JSON.parse expects a string")}
 		}
@@ -21,13 +21,13 @@ func (s *State) installJSONModule() {
 		}
 		return s.jsonToValue(decoded), nil
 	}}
-	module.classMethods["generate"] = &method{owner: module, name: "generate", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["generate"] = &method{owner: module, name: "generate", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.jsonGenerate(args, false)
 	}}
-	module.classMethods["dump"] = &method{owner: module, name: "dump", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["dump"] = &method{owner: module, name: "dump", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.jsonGenerate(args, false)
 	}}
-	module.classMethods["pretty_generate"] = &method{owner: module, name: "pretty_generate", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	module.ensureClassMethods()["pretty_generate"] = &method{owner: module, name: "pretty_generate", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.jsonGenerate(args, true)
 	}}
 }

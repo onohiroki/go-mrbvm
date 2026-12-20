@@ -35,8 +35,8 @@ func (s *State) complexValue(real, imag Value) Value {
 
 func (s *State) installComplexLibrary() {
 	class := s.ComplexClass
-	class.classMethods["new"] = &method{owner: class, name: "new", native: s.kernelComplexMethod}
-	class.classMethods["polar"] = &method{owner: class, name: "polar", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["new"] = &method{owner: class, name: "new", native: s.kernelComplexMethod}
+	class.ensureClassMethods()["polar"] = &method{owner: class, name: "polar", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) != 2 {
 			return Nil, argumentCountError(s, len(args), "2")
 		}
@@ -50,7 +50,7 @@ func (s *State) installComplexLibrary() {
 		}
 		return s.complexValue(FloatValue(radius*math.Cos(theta)), FloatValue(radius*math.Sin(theta))), nil
 	}}
-	class.classMethods["rectangular"] = &method{owner: class, name: "rectangular", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
+	class.ensureClassMethods()["rectangular"] = &method{owner: class, name: "rectangular", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) < 1 || len(args) > 2 {
 			return Nil, argumentCountError(s, len(args), "1..2")
 		}
@@ -219,7 +219,7 @@ func (s *State) installComplexLibrary() {
 	})
 
 	s.ObjectClass.define("Complex", s.kernelComplexMethod)
-	s.KernelClass.classMethods["Complex"] = &method{owner: s.KernelClass, name: "Complex", native: s.kernelComplexMethod}
+	s.KernelClass.ensureClassMethods()["Complex"] = &method{owner: s.KernelClass, name: "Complex", native: s.kernelComplexMethod}
 	s.NilClass.define("to_c", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return s.complexValue(IntValue(0), IntValue(0)), nil
 	})
