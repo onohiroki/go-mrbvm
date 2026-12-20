@@ -2780,18 +2780,63 @@ func (s *State) setClassVar(class *Class, name string, value Value) error {
 }
 
 func lookupLexicalConstant(cref *Class, name string) (Value, bool) {
-	seen := make(map[*Class]bool)
-	for current := cref; current != nil; current = current.lexicalOuter {
-		if seen[current] {
-			break
+	if cref == nil {
+		return Nil, false
+	}
+	// Constants referenced from top-level methods live directly on Object,
+	// so check the starting scope before walking anything else.
+	if value, ok := cref.constants[name]; ok {
+		return value, true
+	}
+	var seen [8]*Class
+	seen[0] = cref
+	n := 1
+	for current := cref.lexicalOuter; current != nil; current = current.lexicalOuter {
+		duplicate := false
+		for i := 0; i < n; i++ {
+			if seen[i] == current {
+				duplicate = true
+				break
+			}
 		}
-		seen[current] = true
+		if duplicate {
+			return Nil, false
+		}
+		if n == len(seen) {
+			return lookupLexicalConstantSlow(cref, current, name, seen[:])
+		}
+		seen[n] = current
+		n++
 		if value, ok := current.constants[name]; ok {
 			return value, true
 		}
 	}
 	for _, current := range classAncestors(cref) {
 		if value, ok := current.constants[name]; ok {
+			return value, true
+		}
+	}
+	return Nil, false
+}
+
+// lookupLexicalConstantSlow handles lexical chains longer than the inline
+// cycle-detection buffer.
+func lookupLexicalConstantSlow(cref, current *Class, name string, prefix []*Class) (Value, bool) {
+	visited := make(map[*Class]bool, len(prefix)+8)
+	for _, class := range prefix {
+		visited[class] = true
+	}
+	for ; current != nil; current = current.lexicalOuter {
+		if visited[current] {
+			break
+		}
+		visited[current] = true
+		if value, ok := current.constants[name]; ok {
+			return value, true
+		}
+	}
+	for _, ancestor := range classAncestors(cref) {
+		if value, ok := ancestor.constants[name]; ok {
 			return value, true
 		}
 	}

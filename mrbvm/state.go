@@ -3532,27 +3532,29 @@ func indexableHashKey(value Value) (hashKey, bool) {
 	return key, true
 }
 
+const kindHashSalt = 0x9e3779b97f4a7c15
+
+// hash returns the table position hash. String payloads arrive with the
+// cached FNV-1a hash already mixed over every byte, so the finalizer only
+// needs a cheap kind separation; primitive keys are mixed the same way.
 func (k hashKey) hash() uint64 {
-	h := uint64(k.kind) * 0x9e3779b97f4a7c15
+	salt := uint64(k.kind) * kindHashSalt
 	switch k.kind {
 	case KindString, KindSymbol:
-		if k.hashv != 0 {
-			h ^= k.hashv * fnvPrime
-			break
+		h := k.hashv
+		if h == 0 {
+			h = 2166136261
+			for i := 0; i < len(k.str); i++ {
+				h ^= uint64(k.str[i])
+				h *= fnvPrime
+			}
 		}
-		for i := 0; i < len(k.str); i++ {
-			h ^= uint64(k.str[i])
-			h *= fnvPrime
-		}
+		return h ^ salt
 	case KindFloat:
-		h ^= k.bits
+		return k.bits ^ salt
 	default:
-		h ^= uint64(k.i)
+		return uint64(k.i) ^ salt
 	}
-	h ^= h >> 33
-	h *= 0xff51afd7ed558ccd
-	h ^= h >> 33
-	return h
 }
 
 func ensureHashIndex(data *hashData) {
@@ -3606,8 +3608,8 @@ func addHashIndex(data *hashData, index int) {
 func appendHashEntry(entries []hashEntry, entry hashEntry) []hashEntry {
 	if len(entries) == cap(entries) {
 		capacity := cap(entries) * 2
-		if capacity < 8 {
-			capacity = 8
+		if capacity < 4 {
+			capacity = 4
 		}
 		grown := make([]hashEntry, len(entries), capacity)
 		copy(grown, entries)
@@ -3644,12 +3646,28 @@ func hashPrimitiveEqual(left, right Value) bool {
 	if left.Kind() != right.Kind() {
 		return false
 	}
-	if left.Kind() == KindFloat {
+	switch left.Kind() {
+	case KindString, KindSymbol:
+		if left.obj != nil && right.obj != nil {
+			if leftData, ok := left.obj.data.(*stringData); ok {
+				if rightData, ok := right.obj.data.(*stringData); ok {
+					return leftData.str() == rightData.str()
+				}
+			}
+		}
+		return valuesEqual(left, right)
+	case KindFloat:
 		lf, rf := left.Float(), right.Float()
 		if math.IsNaN(lf) || math.IsNaN(rf) {
 			return math.IsNaN(lf) && math.IsNaN(rf) && left.bits == right.bits
 		}
 		return lf == rf
+	case KindInt:
+		return left.Int() == right.Int()
+	case KindNil, KindTrue, KindFalse:
+		return true
+	case KindBigInt:
+		return valuesEqual(left, right)
 	}
 	return valuesEqual(left, right)
 }
@@ -3774,6 +3792,30 @@ func (s *State) hashLookupKey(ctx context.Context, data *hashData, key Value) (i
 			}
 		}
 		return -1, false, nil
+	}
+	// String keys dominate hash lookups in typical programs. Probe the
+	// primitive index directly without constructing a generic hashKey.
+	if key.kind == KindString && key.obj != nil {
+		if keyData, ok := key.obj.data.(*stringData); ok &&
+			data.index != nil && data.indexBuilt == len(data.entries) {
+			mask := len(data.index) - 1
+			position := int(uint64(keyData.cachedHash())^uint64(key.kind)*kindHashSalt) & mask
+			for {
+				index := data.index[position]
+				if index < 0 {
+					return -1, false, nil
+				}
+				entryKey := data.entries[index].key
+				if entryKey.kind == KindString && entryKey.obj != nil {
+					if entryData, ok := entryKey.obj.data.(*stringData); ok && entryData.str() == keyData.str() {
+						return int(index), true, nil
+					}
+				} else if hashPrimitiveEqual(entryKey, key) {
+					return int(index), true, nil
+				}
+				position = (position + 1) & mask
+			}
+		}
 	}
 	if tableKey, ok := indexableHashKey(key); ok {
 		ensureHashIndex(data)
