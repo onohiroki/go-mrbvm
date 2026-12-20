@@ -1385,6 +1385,11 @@ func New(opts Options) *State {
 	if s.initErr == nil {
 		s.installEnumChainCompat()
 	}
+	// Init code (bundled mrblib/extensions) may define operator methods.
+	// Re-mark builtins and reset the coarse redefinition flag so opcode
+	// fast paths remain active for primitive types.
+	s.markBuiltinOperatorMethods()
+	s.bopRedefined = false
 	s.instructionCount = 0
 	s.startTime = time.Now()
 	return s

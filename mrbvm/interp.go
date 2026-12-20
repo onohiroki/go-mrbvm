@@ -435,23 +435,27 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		return handle(sig, offset)
 	}
 	ctxDone := ctx.Done()
-	for pc := 0; pc < len(instructions); pc++ {
+	ins := instructions
+	limitsEnabled := s.limitsEnabled
+	for pc := 0; pc < len(ins); pc++ {
 		if pc&1023 == 0 && ctxDone != nil {
 			if err := ctx.Err(); err != nil {
 				return Nil, err
 			}
 		}
-		if s.limitsEnabled {
+		if limitsEnabled {
 			if err := s.checkExecutionLimits(); err != nil {
 				return Nil, err
 			}
 		}
-		for len(exceptionScopes) > 0 && pc == exceptionScopes[len(exceptionScopes)-1].exitPC {
-			scope := exceptionScopes[len(exceptionScopes)-1]
-			exceptionScopes = exceptionScopes[:len(exceptionScopes)-1]
-			s.currentException = scope.prev
+		if len(exceptionScopes) > 0 {
+			for len(exceptionScopes) > 0 && pc == exceptionScopes[len(exceptionScopes)-1].exitPC {
+				scope := exceptionScopes[len(exceptionScopes)-1]
+				exceptionScopes = exceptionScopes[:len(exceptionScopes)-1]
+				s.currentException = scope.prev
+			}
 		}
-		in := instructions[pc]
+		in := ins[pc]
 		switch in.Op {
 		case bytecode.OpNOP:
 			// no-op
