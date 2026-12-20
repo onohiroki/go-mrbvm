@@ -2870,30 +2870,32 @@ func (s *State) call(ctx context.Context, recv Value, name string, args []Value,
 		}
 		return BoolValue(valuesEqual(recv, args[0])), nil
 	}
-	skipBinary := false
-	if _, isString := stringPayload(recv); isString {
-		switch name {
-		case "+":
-			if m, ok := s.classOf(recv).lookup("+"); !ok || m != s.stringPlusBuiltin {
-				skipBinary = true
-			}
-		case "==":
-			if m, ok := s.classOf(recv).lookup("=="); ok && m != s.objectEqBuiltin {
-				skipBinary = true
+	if binaryOpsByName[name] != binNone {
+		skipBinary := false
+		if _, isString := stringPayload(recv); isString {
+			switch name {
+			case "+":
+				if m, ok := s.classOf(recv).lookup("+"); !ok || m != s.stringPlusBuiltin {
+					skipBinary = true
+				}
+			case "==":
+				if m, ok := s.classOf(recv).lookup("=="); ok && m != s.objectEqBuiltin {
+					skipBinary = true
+				}
 			}
 		}
-	}
-	if !skipBinary {
-		if result, ok := binaryCall(recv, name, args); ok {
-			return result, nil
-		}
-	}
-	if len(args) == 1 {
-		if coerced, applicable, err := s.coerceNumericArgument(ctx, args[0]); err != nil {
-			return Nil, err
-		} else if applicable {
-			if result, ok := binaryValue(recv, name, coerced); ok {
+		if !skipBinary {
+			if result, ok := binaryCall(recv, name, args); ok {
 				return result, nil
+			}
+		}
+		if len(args) == 1 {
+			if coerced, applicable, err := s.coerceNumericArgument(ctx, args[0]); err != nil {
+				return Nil, err
+			} else if applicable {
+				if result, ok := binaryValue(recv, name, coerced); ok {
+					return result, nil
+				}
 			}
 		}
 	}
