@@ -124,6 +124,14 @@ func (s *State) evalForwardFor(env *environment) ([]Value, Value, Value, bool) {
 	for i := len(s.frames) - 1; i >= 0; i-- {
 		frame := &s.frames[i]
 		if frame.env == methodEnv {
+			if frame.hasInlined {
+				if frame.inlineArgc == 0 {
+					return nil, frame.kw, methodEnv.block, true
+				}
+				args := make([]Value, int(frame.inlineArgc))
+				copy(args, frame.inlineArgs[:frame.inlineArgc])
+				return args, frame.kw, methodEnv.block, true
+			}
 			return frame.args, frame.kw, methodEnv.block, true
 		}
 	}

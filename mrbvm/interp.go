@@ -46,6 +46,9 @@ type callFrame struct {
 	targetClass *Class
 	owner       *Class
 	args        []Value
+	inlineArgs  [2]Value
+	inlineArgc  uint8
+	hasInlined  bool
 	kw          Value
 	// evalForward carries the caller's arguments, keywords and block for a
 	// forwarding super in evaluated source.
@@ -250,7 +253,14 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		frameEnv.evalForward = evalForward
 		evalForward.frameEnv = frameEnv
 	}
-	frame := callFrame{file: irep.Filename, method: mid, env: frameEnv, cref: cref, superStart: superStart, superBase: superBase, self: self, targetClass: targetClass, owner: owner, args: args, kw: kwSnapshot, evalForward: evalForward}
+	frame := callFrame{file: irep.Filename, method: mid, env: frameEnv, cref: cref, superStart: superStart, superBase: superBase, self: self, targetClass: targetClass, owner: owner, kw: kwSnapshot, evalForward: evalForward}
+	if len(args) <= len(frame.inlineArgs) {
+		copy(frame.inlineArgs[:], args)
+		frame.inlineArgc = uint8(len(args))
+		frame.hasInlined = true
+	} else {
+		frame.args = append([]Value(nil), args...)
+	}
 	var evalFrame *evalScope
 	for i := len(s.evalScopes) - 1; i >= 0; i-- {
 		scope := s.evalScopes[i]
@@ -2107,7 +2117,14 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			needDispatch := false
 			if _, isString := stringPayload(left); isString {
 				if in.Op == bytecode.OpADD {
-					if m, ok := s.classOf(left).lookup("+"); !ok || m != s.stringPlusBuiltin {
+					leftClass := s.classOf(left)
+					if leftClass != s.stringPlusClass || s.stringPlusGen != s.methodGeneration {
+						m, ok := leftClass.lookup("+")
+						s.stringPlusClass = leftClass
+						s.stringPlusOK = ok && m == s.stringPlusBuiltin
+						s.stringPlusGen = s.methodGeneration
+					}
+					if !s.stringPlusOK {
 						needDispatch = true
 					}
 				} else if in.Op == bytecode.OpEQ {

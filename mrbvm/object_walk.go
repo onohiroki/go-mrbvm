@@ -201,8 +201,14 @@ func (w *objectWalk) addFrame(frame *callFrame) {
 	w.seenFrames[frame] = struct{}{}
 	w.addEnvironment(frame.env)
 	w.addValue(frame.self)
-	for _, value := range frame.args {
-		w.addValue(value)
+	if frame.hasInlined {
+		for i := 0; i < int(frame.inlineArgc); i++ {
+			w.addValue(frame.inlineArgs[i])
+		}
+	} else {
+		for _, value := range frame.args {
+			w.addValue(value)
+		}
 	}
 	if !emptyKeywordHash(frame.kw) {
 		w.addValue(frame.kw)

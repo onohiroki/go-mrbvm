@@ -32,6 +32,11 @@ func stringCharSpans(text string) []charSpan {
 func stringCharCount(text string) int {
 	count := 0
 	for i := 0; i < len(text); {
+		if text[i] < utf8.RuneSelf {
+			i++
+			count++
+			continue
+		}
 		_, size := utf8.DecodeRuneInString(text[i:])
 		if size <= 0 || i+size > len(text) {
 			size = 1
@@ -42,44 +47,87 @@ func stringCharCount(text string) int {
 	return count
 }
 
-func stringCharAt(text string, index int) (charSpan, bool) {
-	spans := stringCharSpans(text)
+func stringCharByteOffset(text string, index int) (int, bool) {
 	if index < 0 {
-		index += len(spans)
+		return 0, false
 	}
-	if index < 0 || index >= len(spans) {
+	if index == 0 {
+		return 0, true
+	}
+	if index <= len(text) {
+		allASCII := true
+		for i := 0; i < index; i++ {
+			if text[i] >= utf8.RuneSelf {
+				allASCII = false
+				break
+			}
+		}
+		if allASCII {
+			return index, true
+		}
+	}
+	i := 0
+	n := 0
+	for i < len(text) {
+		if text[i] < utf8.RuneSelf {
+			i++
+			n++
+			if n == index {
+				return i, true
+			}
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		if size <= 0 || i+size > len(text) {
+			size = 1
+		}
+		i += size
+		n++
+		if n == index {
+			return i, true
+		}
+	}
+	if n == index {
+		return i, true
+	}
+	return 0, false
+}
+
+func stringCharAt(text string, index int) (charSpan, bool) {
+	if index < 0 {
+		index += stringCharCount(text)
+	}
+	start, ok := stringCharByteOffset(text, index)
+	if !ok {
 		return charSpan{}, false
 	}
-	return spans[index], true
+	_, size := utf8.DecodeRuneInString(text[start:])
+	if size <= 0 || start+size > len(text) {
+		size = 1
+	}
+	return charSpan{start: start, end: start + size}, true
 }
 
 func stringCharSlice(text string, start, length int) (string, bool) {
-	spans := stringCharSpans(text)
-	if start < 0 {
-		start += len(spans)
-	}
-	if start < 0 || start > len(spans) || length < 0 {
+	if length < 0 {
 		return "", false
 	}
-	end := start + length
-	if end > len(spans) {
-		end = len(spans)
+	if start < 0 {
+		start += stringCharCount(text)
 	}
-	if start == end {
-		return "", true
+	startByte, ok := stringCharByteOffset(text, start)
+	if !ok {
+		return "", false
 	}
-	return text[spans[start].start:spans[end-1].end], true
+	endByte, ok := stringCharByteOffset(text, start+length)
+	if !ok {
+		endByte = len(text)
+	}
+	return text[startByte:endByte], true
 }
 
 func stringCharIndexToByte(text string, index int) (int, bool) {
-	spans := stringCharSpans(text)
-	if index < 0 || index > len(spans) {
-		return 0, false
-	}
-	if index == len(spans) {
-		return len(text), true
-	}
-	return spans[index].start, true
+	return stringCharByteOffset(text, index)
 }
 
 func stringByteIndexToChar(text string, offset int) int {

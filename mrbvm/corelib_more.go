@@ -534,14 +534,13 @@ func (s *State) stringSetIndexMethod(ctx context.Context, self Value, args []Val
 	if end > count {
 		end = count
 	}
-	spans := stringCharSpans(text)
-	startByte := len(text)
-	if start < len(spans) {
-		startByte = spans[start].start
+	startByte, ok := stringCharByteOffset(text, start)
+	if !ok {
+		startByte = len(text)
 	}
-	endByte := len(text)
-	if end < len(spans) {
-		endByte = spans[end].start
+	endByte, ok := stringCharByteOffset(text, end)
+	if !ok {
+		endByte = len(text)
 	}
 	data.set(text[:startByte] + replacement + text[endByte:])
 	return StringValue(replacement), nil
@@ -1866,11 +1865,14 @@ func chopString(text string) (string, bool) {
 	if strings.HasSuffix(text, "\r\n") && stringIsCharBoundary(text, len(text)-2) {
 		return text[:len(text)-2], true
 	}
-	spans := stringCharSpans(text)
-	if len(spans) == 0 {
+	if text == "" {
 		return text, false
 	}
-	return text[:spans[len(spans)-1].start], true
+	_, size := utf8.DecodeLastRuneInString(text)
+	if size <= 0 || size > len(text) {
+		size = 1
+	}
+	return text[:len(text)-size], true
 }
 
 func (s *State) stringChompMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

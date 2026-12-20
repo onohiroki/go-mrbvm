@@ -530,12 +530,16 @@ func (s *State) installStringLibrary() {
 	s.ObjectClass.define("format", s.kernelSprintfMethod)
 	class.define("chars", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		text := self.String()
-		spans := stringCharSpans(text)
-		values := make([]Value, len(spans))
-		for i, span := range spans {
-			values[i] = StringValue(text[span.start:span.end])
+		parts := make([]string, 0, len(text))
+		for i := 0; i < len(text); {
+			_, size := utf8.DecodeRuneInString(text[i:])
+			if size <= 0 || i+size > len(text) {
+				size = 1
+			}
+			parts = append(parts, text[i:i+size])
+			i += size
 		}
-		return ArrayValue(values), nil
+		return ArrayValue(stringValues(parts)), nil
 	})
 	class.define("bytes", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		bytes := []byte(self.String())
@@ -2309,18 +2313,18 @@ func (s *State) stringSplitMethod(ctx context.Context, self Value, args []Value,
 	switch {
 	case len(args) == 0 || args[0].IsNil():
 		parts = strings.Fields(text)
-	case args[0].String() == " ":
-		parts = splitWhitespace(text, limit)
-	case args[0].String() == "":
-		parts = splitRunes(text, limit)
 	default:
-		parts = splitSeparator(text, args[0].String(), limit)
+		separator := args[0].String()
+		switch separator {
+		case " ":
+			parts = splitWhitespace(text, limit)
+		case "":
+			parts = splitRunes(text, limit)
+		default:
+			parts = splitSeparator(text, separator, limit)
+		}
 	}
-	values := make([]Value, len(parts))
-	for i, part := range parts {
-		values[i] = StringValue(part)
-	}
-	return ArrayValue(values), nil
+	return ArrayValue(stringValues(parts)), nil
 }
 
 func splitSeparator(text, separator string, limit int) []string {
@@ -2467,10 +2471,15 @@ func (s *State) stringEachCharMethod(ctx context.Context, self Value, args []Val
 		return s.toEnum(self, "each_char", nil), nil
 	}
 	text := self.String()
-	for _, span := range stringCharSpans(text) {
-		if _, err := s.callBlock1(ctx, block, StringValue(text[span.start:span.end]), Nil); err != nil {
+	for i := 0; i < len(text); {
+		_, size := utf8.DecodeRuneInString(text[i:])
+		if size <= 0 || i+size > len(text) {
+			size = 1
+		}
+		if _, err := s.callBlock1(ctx, block, StringValue(text[i:i+size]), Nil); err != nil {
 			return Nil, err
 		}
+		i += size
 	}
 	return self, nil
 }
@@ -2710,7 +2719,10 @@ func (s *State) stringSliceMethod(ctx context.Context, self Value, args []Value,
 			if index < 0 || index >= count {
 				return Nil, nil
 			}
-			span := stringCharSpans(text)[index]
+			span, ok := stringCharAt(text, index)
+			if !ok {
+				return Nil, nil
+			}
 			return StringValue(text[span.start:span.end]), nil
 		}
 		return s.index(ctx, self, args[0])
@@ -2724,8 +2736,7 @@ func (s *State) stringSliceMethod(ctx context.Context, self Value, args []Value,
 }
 
 func sliceStringChars(text string, data *rangeData) Value {
-	spans := stringCharSpans(text)
-	length := len(spans)
+	length := stringCharCount(text)
 	low := 0
 	high := length - 1
 	originalLow := 0
@@ -2757,7 +2768,9 @@ func sliceStringChars(text string, data *rangeData) Value {
 	if high < low || length == 0 {
 		return StringValue("")
 	}
-	return StringValue(text[spans[low].start:spans[high].end])
+	startByte, _ := stringCharByteOffset(text, low)
+	endByte, _ := stringCharByteOffset(text, high+1)
+	return StringValue(text[startByte:endByte])
 }
 
 func (s *State) stringConcatMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -3546,6 +3559,97 @@ func digitValue(r rune) int {
 }
 
 func parseRubyInteger(text string, base int) Value {
+	trimmed := strings.TrimLeft(text, " \t\r\n\f\v")
+	i := 0
+	negative := false
+	if i < len(trimmed) && (trimmed[i] == '+' || trimmed[i] == '-') {
+		negative = trimmed[i] == '-'
+		i++
+	}
+	detected := base
+	if detected == 0 {
+		detected = 10
+		if i+1 < len(trimmed) && trimmed[i] == '0' {
+			switch trimmed[i+1] {
+			case 'x', 'X':
+				detected = 16
+				i += 2
+			case 'b', 'B':
+				detected = 2
+				i += 2
+			case 'o', 'O':
+				detected = 8
+				i += 2
+			default:
+				detected = 8
+				i++
+			}
+		}
+	} else if i+1 < len(trimmed) && trimmed[i] == '0' {
+		switch {
+		case detected == 16 && (trimmed[i+1] == 'x' || trimmed[i+1] == 'X'):
+			i += 2
+		case detected == 2 && (trimmed[i+1] == 'b' || trimmed[i+1] == 'B'):
+			i += 2
+		case detected == 8 && (trimmed[i+1] == 'o' || trimmed[i+1] == 'O'):
+			i += 2
+		}
+	}
+	limit := uint64(1<<63 - 1)
+	if negative {
+		limit = uint64(1) << 63
+	}
+	var acc uint64
+	previousDigit := false
+	overflow := false
+	for i < len(trimmed) {
+		c := trimmed[i]
+		if c == '_' {
+			if !previousDigit {
+				break
+			}
+			if i+1 < len(trimmed) && trimmed[i+1] == '_' {
+				break
+			}
+			i++
+			continue
+		}
+		var digit int
+		switch {
+		case c >= '0' && c <= '9':
+			digit = int(c - '0')
+		case c >= 'a' && c <= 'z':
+			digit = int(c-'a') + 10
+		case c >= 'A' && c <= 'Z':
+			digit = int(c-'A') + 10
+		default:
+			digit = -1
+		}
+		if digit < 0 || digit >= detected {
+			break
+		}
+		d := uint64(digit)
+		if acc > (limit-d)/uint64(detected) {
+			overflow = true
+			break
+		}
+		acc = acc*uint64(detected) + d
+		previousDigit = true
+		i++
+	}
+	if !overflow {
+		if negative {
+			if acc == uint64(1)<<63 {
+				return IntValue(-1 << 63)
+			}
+			return IntValue(-int64(acc))
+		}
+		return IntValue(int64(acc))
+	}
+	return parseRubyIntegerBig(text, base)
+}
+
+func parseRubyIntegerBig(text string, base int) Value {
 	runes := []rune(strings.TrimLeft(text, " \t\r\n\f\v"))
 	position := 0
 	negative := false

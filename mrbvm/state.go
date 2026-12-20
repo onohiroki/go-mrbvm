@@ -182,6 +182,20 @@ type State struct {
 
 	arrayIndexBuiltin   *method
 	arraySetBuiltin     *method
+	hashIndexBuiltin    *method
+	hashSetBuiltin      *method
+	stringIndexBuiltin  *method
+	stringSetBuiltin    *method
+	indexBuiltinGen     uint64
+	arrayIndexOK        bool
+	hashIndexOK         bool
+	stringIndexOK       bool
+	arraySetOK          bool
+	hashSetOK           bool
+	stringSetOK         bool
+	stringPlusClass     *Class
+	stringPlusGen       uint64
+	stringPlusOK        bool
 	eqSeen              map[objectPair]bool
 	immediateSingletons map[Kind]*Class
 	// bopRedefined is set when Ruby code replaces one of the builtin
@@ -1401,6 +1415,11 @@ func New(opts Options) *State {
 	// fast paths remain active for primitive types.
 	s.markBuiltinOperatorMethods()
 	s.bopRedefined = false
+	s.hashIndexBuiltin = s.HashClass.methods["[]"]
+	s.hashSetBuiltin = s.HashClass.methods["[]="]
+	s.stringIndexBuiltin = s.StringClass.methods["[]"]
+	s.stringSetBuiltin = s.StringClass.methods["[]="]
+	s.stringPlusBuiltin = s.StringClass.methods["+"]
 	s.instructionCount = 0
 	s.startTime = time.Now()
 	return s
@@ -2843,14 +2862,19 @@ func (s *State) index(ctx context.Context, recv, index Value) (Value, error) {
 			if err != nil {
 				return Nil, err
 			}
-			runes := []rune(data.str())
+			text := data.str()
+			count := stringCharCount(text)
 			if pos < 0 {
-				pos += len(runes)
+				pos += count
 			}
-			if pos < 0 || pos >= len(runes) {
+			if pos < 0 || pos >= count {
 				return Nil, nil
 			}
-			return StringValue(string(runes[pos])), nil
+			span, ok := stringCharAt(text, pos)
+			if !ok {
+				return Nil, nil
+			}
+			return StringValue(text[span.start:span.end]), nil
 		}
 	}
 	return Nil, fmt.Errorf("mrbvm: %s is not indexable", recv.Inspect())
@@ -3427,6 +3451,13 @@ func indexableHashKey(value Value) (hashKey, bool) {
 			key.bits = value.bits
 		}
 	case KindString, KindSymbol:
+		if value.obj != nil {
+			if data, ok := value.obj.data.(*stringData); ok {
+				key.str = data.str()
+				key.hashv = uint64(data.cachedHash())
+				break
+			}
+		}
 		key.str = value.String()
 	default:
 		return hashKey{}, false
@@ -3438,6 +3469,10 @@ func (k hashKey) hash() uint64 {
 	h := uint64(k.kind) * 0x9e3779b97f4a7c15
 	switch k.kind {
 	case KindString, KindSymbol:
+		if k.hashv != 0 {
+			h ^= k.hashv * fnvPrime
+			break
+		}
 		for i := 0; i < len(k.str); i++ {
 			h ^= uint64(k.str[i])
 			h *= fnvPrime
@@ -5339,9 +5374,72 @@ type methodCacheEntry struct {
 	valid  bool
 }
 
+func (s *State) refreshIndexBuiltins() {
+	s.indexBuiltinGen = s.methodGeneration
+	m, ok := s.ArrayClass.lookup("[]")
+	s.arrayIndexOK = ok && m == s.arrayIndexBuiltin
+	m, ok = s.HashClass.lookup("[]")
+	s.hashIndexOK = ok && m == s.hashIndexBuiltin
+	m, ok = s.StringClass.lookup("[]")
+	s.stringIndexOK = ok && m == s.stringIndexBuiltin
+	m, ok = s.ArrayClass.lookup("[]=")
+	s.arraySetOK = ok && m == s.arraySetBuiltin
+	m, ok = s.HashClass.lookup("[]=")
+	s.hashSetOK = ok && m == s.hashSetBuiltin
+	m, ok = s.StringClass.lookup("[]=")
+	s.stringSetOK = ok && m == s.stringSetBuiltin
+}
+
+func (s *State) builtinIndexCall(recvClass *Class) (*method, bool) {
+	if s.methodGeneration != s.indexBuiltinGen {
+		s.refreshIndexBuiltins()
+	}
+	switch recvClass {
+	case s.ArrayClass:
+		if s.arrayIndexOK {
+			return s.arrayIndexBuiltin, true
+		}
+	case s.HashClass:
+		if s.hashIndexOK {
+			return s.hashIndexBuiltin, true
+		}
+	case s.StringClass:
+		if s.stringIndexOK {
+			return s.stringIndexBuiltin, true
+		}
+	}
+	return nil, false
+}
+
+func (s *State) builtinSetIndexCall(recvClass *Class) (*method, bool) {
+	if s.methodGeneration != s.indexBuiltinGen {
+		s.refreshIndexBuiltins()
+	}
+	switch recvClass {
+	case s.ArrayClass:
+		if s.arraySetOK {
+			return s.arraySetBuiltin, true
+		}
+	case s.HashClass:
+		if s.hashSetOK {
+			return s.hashSetBuiltin, true
+		}
+	case s.StringClass:
+		if s.stringSetOK {
+			return s.stringSetBuiltin, true
+		}
+	}
+	return nil, false
+}
+
 func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
 	if _, isClass := s.asClass(recv); !isClass {
 		recvClass := s.classOf(recv)
+		if b, ok := s.builtinIndexCall(recvClass); ok {
+			if b == s.arrayIndexBuiltin || b == s.hashIndexBuiltin {
+				return s.index(ctx, recv, index)
+			}
+		}
 		cache := &s.indexOpCache
 		if !cache.valid || cache.gen != s.methodGeneration || cache.class != recvClass {
 			m, ok := recvClass.lookup("[]")
@@ -5353,7 +5451,7 @@ func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
 			cache.gen = s.methodGeneration
 			cache.valid = true
 		}
-		if cache.method == s.arrayIndexBuiltin {
+		if cache.method == s.arrayIndexBuiltin || cache.method == s.hashIndexBuiltin {
 			return s.index(ctx, recv, index)
 		}
 		if cache.method != nil {
@@ -5374,6 +5472,11 @@ func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
 func (s *State) setIndexOp(ctx context.Context, recv, index, value Value) (Value, error) {
 	if _, isClass := s.asClass(recv); !isClass {
 		recvClass := s.classOf(recv)
+		if b, ok := s.builtinSetIndexCall(recvClass); ok {
+			if b == s.arraySetBuiltin || b == s.hashSetBuiltin {
+				return s.setIndex(ctx, recv, index, value)
+			}
+		}
 		cache := &s.setIndexOpCache
 		if !cache.valid || cache.gen != s.methodGeneration || cache.class != recvClass {
 			m, ok := recvClass.lookup("[]=")
@@ -5385,7 +5488,7 @@ func (s *State) setIndexOp(ctx context.Context, recv, index, value Value) (Value
 			cache.gen = s.methodGeneration
 			cache.valid = true
 		}
-		if cache.method == s.arraySetBuiltin {
+		if cache.method == s.arraySetBuiltin || cache.method == s.hashSetBuiltin {
 			return s.setIndex(ctx, recv, index, value)
 		}
 		if cache.method != nil {
@@ -5404,7 +5507,6 @@ func (s *State) setIndexOp(ctx context.Context, recv, index, value Value) (Value
 	s.releaseValues(args)
 	return result, err
 }
-
 func (s *State) objectCloneMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	switch self.Kind() {
 	case KindNil, KindTrue, KindFalse, KindInt, KindSymbol:

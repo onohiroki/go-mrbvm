@@ -100,6 +100,23 @@ func newStringObject(kind Kind, value string) Value {
 	return Value{kind: kind, obj: &holder.obj}
 }
 
+// stringValues creates an array of string values backed by one holder slice,
+// reducing per-element allocation when methods like String#split produce many
+// strings at once.
+func stringValues(parts []string) []Value {
+	if len(parts) == 0 {
+		return make([]Value, 0)
+	}
+	holders := make([]inlineStringObject, len(parts))
+	values := make([]Value, len(parts))
+	for i, part := range parts {
+		holders[i].data.raw = part
+		holders[i].obj.data = &holders[i].data
+		values[i] = Value{kind: KindString, obj: &holders[i].obj}
+	}
+	return values
+}
+
 // SymbolValue returns a symbol value.
 func SymbolValue(name string) Value {
 	return newStringObject(KindSymbol, name)

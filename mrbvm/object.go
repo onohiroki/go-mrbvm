@@ -13,6 +13,9 @@ type stringData struct {
 	// rather than touching raw directly.
 	raw    string
 	buffer []byte
+	// hash caches the FNV-1a hash of raw for hash-table lookups; zero means
+	// it has not been computed since the last mutation.
+	hash uint32
 	// binary marks a string whose characters are bytes (String#b and
 	// friends). The default UTF-8 reading decodes characters instead.
 	binary bool
@@ -42,10 +45,11 @@ type hashData struct {
 }
 
 type hashKey struct {
-	kind Kind
-	i    int64
-	bits uint64
-	str  string
+	kind  Kind
+	i     int64
+	bits  uint64
+	str   string
+	hashv uint64
 }
 
 type rangeData struct {
@@ -625,6 +629,24 @@ func (d *stringData) str() string {
 func (d *stringData) set(value string) {
 	d.raw = value
 	d.buffer = nil
+	d.hash = 0
+}
+
+func (d *stringData) cachedHash() uint32 {
+	if h := d.hash; h != 0 {
+		return h
+	}
+	s := d.str()
+	h := uint32(2166136261)
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= 16777619
+	}
+	if h == 0 {
+		h = 1
+	}
+	d.hash = h
+	return h
 }
 
 // appendString appends to the string, growing a byte buffer instead of
@@ -633,6 +655,7 @@ func (d *stringData) appendString(value string) {
 	if value == "" {
 		return
 	}
+	d.hash = 0
 	if d.buffer == nil {
 		buffer := make([]byte, len(d.raw), len(d.raw)+len(value))
 		copy(buffer, d.raw)

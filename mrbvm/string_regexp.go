@@ -1496,14 +1496,13 @@ func (s *State) stringRegexpSplitMethod(ctx context.Context, self Value, args []
 				return Nil, err
 			}
 		}
-		callArgs := []Value{}
-		if len(args) > 0 {
-			callArgs = append(callArgs, args[0])
+		if !limitGiven {
+			return s.stringSplitMethod(ctx, self, args, Nil, Nil)
 		}
-		if limitGiven {
-			callArgs = append(callArgs, IntValue(int64(limit)))
-		}
-		return s.stringSplitMethod(ctx, self, callArgs, Nil, Nil)
+		var callArgs [2]Value
+		callArgs[0] = pattern
+		callArgs[1] = IntValue(int64(limit))
+		return s.stringSplitMethod(ctx, self, callArgs[:], Nil, Nil)
 	}
 	text := self.String()
 	if limit == 1 {

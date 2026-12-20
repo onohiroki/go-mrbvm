@@ -194,8 +194,13 @@ func (s *State) stringExtCharsMethod(ctx context.Context, self Value, args []Val
 	if stringBinaryOf(self) {
 		units, _ = stringUnitsOf(text, true)
 	} else {
-		for _, span := range stringCharSpans(text) {
-			units = append(units, stringUnit{start: span.start, end: span.end})
+		for i := 0; i < len(text); {
+			_, size := utf8.DecodeRuneInString(text[i:])
+			if size <= 0 || i+size > len(text) {
+				size = 1
+			}
+			units = append(units, stringUnit{start: i, end: i + size})
+			i += size
 		}
 	}
 	if !block.IsNil() {
@@ -664,15 +669,15 @@ func (s *State) stringSubstring(self Value, text string, start, length int) Valu
 	if length == 0 {
 		return StringValue("")
 	}
-	spans := stringCharSpans(text)
-	if start >= len(spans) {
+	startByte, ok := stringCharByteOffset(text, start)
+	if !ok {
 		return StringValue("")
 	}
-	end := start + length
-	if end > len(spans) {
-		end = len(spans)
+	endByte, ok := stringCharByteOffset(text, start+length)
+	if !ok {
+		endByte = len(text)
 	}
-	return StringValue(text[spans[start].start:spans[end-1].end])
+	return StringValue(text[startByte:endByte])
 }
 
 func rangeDataOfValue(value Value) *rangeData {
@@ -786,15 +791,18 @@ func (s *State) stringExtSliceBangMethod(ctx context.Context, self Value, args [
 }
 
 func (s *State) stringRemoveSubstring(text string, start, length int) string {
-	spans := stringCharSpans(text)
-	if start >= len(spans) || length <= 0 {
+	if length <= 0 {
 		return text
 	}
-	end := start + length
-	if end > len(spans) {
-		end = len(spans)
+	startByte, ok := stringCharByteOffset(text, start)
+	if !ok {
+		return text
 	}
-	return text[:spans[start].start] + text[spans[end-1].end:]
+	endByte, ok := stringCharByteOffset(text, start+length)
+	if !ok {
+		endByte = len(text)
+	}
+	return text[:startByte] + text[endByte:]
 }
 
 func (s *State) stringExtIndexMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
