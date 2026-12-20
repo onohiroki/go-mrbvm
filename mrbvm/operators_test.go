@@ -77,3 +77,61 @@ true
 		t.Fatalf("stdout mismatch:\n got %q\nwant %q", got, want)
 	}
 }
+
+// TestOperatorVisibility pins that making a builtin operator private or
+// protected stops the SEND operator fast paths from bypassing visibility
+// checks, while restoring visibility keeps the operator working.
+func TestOperatorVisibility(t *testing.T) {
+	source := `p(5 % 2)
+class Integer
+  private :%
+end
+def mod_test(a, b)
+  a % b
+end
+begin
+  mod_test(5, 2)
+rescue Exception => e
+  p [:mod, e.class, e.message]
+end
+class Integer
+  public :%
+end
+p mod_test(5, 2)
+class Array
+  private :<<
+end
+def push_test(x, y)
+  x << y
+end
+begin
+  push_test([1], 2)
+rescue Exception => e
+  p [:push, e.class, e.message]
+end
+class Array
+  public :<<
+end
+a = [1]
+p push_test(a, 2)
+`
+	want := `1
+[:mod, NoMethodError, "private method '%' called for Integer"]
+1
+[:push, NoMethodError, "private method '<<' called for Array"]
+[1, 2]
+`
+	ctx := context.Background()
+	irep, err := mrbc.Compile(ctx, []byte(source), mrbc.Options{FilePath: "operator_visibility.rb"})
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	var out bytes.Buffer
+	state := mrbvm.New(mrbvm.Options{Stdout: &out})
+	if _, err := state.Execute(ctx, irep); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if got := out.String(); got != want {
+		t.Fatalf("stdout mismatch:\n got %q\nwant %q", got, want)
+	}
+}

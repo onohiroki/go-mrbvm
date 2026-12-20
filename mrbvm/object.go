@@ -412,6 +412,7 @@ func (c *Class) applyVisibility(name string) {
 			c.privateMethods[name] = true
 			if c.state != nil {
 				c.state.privateMethodCount++
+				c.state.noteOperatorVisibility(name)
 			}
 		}
 		if m, ok := c.methods[name]; ok {
@@ -426,6 +427,7 @@ func (c *Class) applyVisibility(name string) {
 			c.privateMethods[name] = true
 			if c.state != nil {
 				c.state.privateMethodCount++
+				c.state.noteOperatorVisibility(name)
 			}
 		}
 		return
@@ -435,6 +437,7 @@ func (c *Class) applyVisibility(name string) {
 			c.protectedMethods[name] = true
 			if c.state != nil {
 				c.state.protectedCount++
+				c.state.noteOperatorVisibility(name)
 			}
 		}
 	}
@@ -497,6 +500,7 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 			c.privateMethods[name] = true
 			if c.state != nil {
 				c.state.privateMethodCount++
+				c.state.noteOperatorVisibility(name)
 			}
 		}
 	}

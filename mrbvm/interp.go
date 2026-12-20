@@ -1911,7 +1911,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			// Operators on built-in values are the hottest sends. Evaluate
 			// them directly instead of marshalling a one-element argument
 			// slice; fall through for user-defined behaviour or errors.
-			if op := binaryOps[pc]; op != binNone && s.privateMethodCount == 0 && !s.bopRedefined {
+			if op := binaryOps[pc]; op != binNone && !s.operatorVisibilityDirty && !s.bopRedefined {
 				right := regs[a+1]
 				if recv.Kind() == KindInt && right.Kind() == KindInt {
 					if result, ok := intBinaryOp(recv.Int(), right.Int(), op); ok {

@@ -226,24 +226,27 @@ type State struct {
 	instructionCount   uint64
 	limitsEnabled      bool
 	privateMethodCount int
-	protectedCount     int
-	classPrivateCount  int
-	strictDepth        int
-	definedKind        string
-	definedSet         bool
-	definedNil         bool
-	maxArraySize       int
-	maxHashSize        int
-	maxStringSize      int
-	maxOutputBytes     int
-	maxFibers          int
-	maxEnumerators     int
-	maxMemory          int64
-	memoryBase         int64
-	resourceMu         sync.Mutex
-	activeFibers       int
-	activeEnumerators  int
-	outputBudget       *outputBudget
+	// operatorVisibilityDirty is set when an operator method is made private or
+	// protected so the SEND operator fast path falls back to visibility checks.
+	operatorVisibilityDirty bool
+	protectedCount          int
+	classPrivateCount       int
+	strictDepth             int
+	definedKind             string
+	definedSet              bool
+	definedNil              bool
+	maxArraySize            int
+	maxHashSize             int
+	maxStringSize           int
+	maxOutputBytes          int
+	maxFibers               int
+	maxEnumerators          int
+	maxMemory               int64
+	memoryBase              int64
+	resourceMu              sync.Mutex
+	activeFibers            int
+	activeEnumerators       int
+	outputBudget            *outputBudget
 
 	closeOnce     sync.Once
 	stopOnce      sync.Once
@@ -513,6 +516,7 @@ func New(opts Options) *State {
 					return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "method name must be a Symbol or String")}
 				}
 				name := arg.String()
+				s.noteOperatorVisibility(name)
 				if class.singletonOf != nil {
 					if !class.singletonOf.privateClassMethods[name] {
 						class.singletonOf.privateClassMethods[name] = true
@@ -551,6 +555,7 @@ func New(opts Options) *State {
 					return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "method name must be a Symbol or String")}
 				}
 				name := arg.String()
+				s.noteOperatorVisibility(name)
 				if class.singletonOf != nil {
 					class.singletonOf.protectedClassMethods[name] = true
 					delete(class.singletonOf.privateClassMethods, name)
@@ -634,6 +639,7 @@ func New(opts Options) *State {
 			}
 			class.classMethods[name] = m
 			s.methodGeneration++
+			s.noteOperatorVisibility(name)
 			if !class.privateMethods[name] {
 				class.privateMethods[name] = true
 				s.privateMethodCount++
@@ -1357,6 +1363,7 @@ func New(opts Options) *State {
 	s.installModuleExtensionLibrary()
 	s.markBuiltinOperatorMethods()
 	s.bopRedefined = false
+	s.operatorVisibilityDirty = false
 	s.stringPlusBuiltin = s.StringClass.methods["+"]
 	s.objectEqBuiltin = s.ObjectClass.methods["=="]
 	for name, m := range s.ClassClass.methods {
@@ -2785,6 +2792,7 @@ func (s *State) classPrependMethod(ctx context.Context, self Value, args []Value
 func (s *State) includeFeatures(base, module *Class, prepend bool) {
 	for name := range module.privateMethods {
 		base.privateMethods[name] = true
+		s.noteOperatorVisibility(name)
 	}
 	if prepend {
 		for _, included := range base.included {

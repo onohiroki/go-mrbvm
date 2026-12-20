@@ -24,6 +24,12 @@ func (s *State) noteOperatorDefinition(name string) {
 	}
 }
 
+func (s *State) noteOperatorVisibility(name string) {
+	if builtinOperatorNames[name] {
+		s.operatorVisibilityDirty = true
+	}
+}
+
 // installNumericOperatorMethods gives Integer and Float real methods for the
 // arithmetic operators. mruby's compiler emits OP_ADD and friends, but the
 // methods still have to exist: alias_method, method_defined?, respond_to?,
