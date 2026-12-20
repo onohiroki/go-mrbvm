@@ -14,12 +14,21 @@ func (s *State) executeIrep(ctx context.Context, irep *Irep, self Value) (Value,
 	return s.executeFrame(ctx, irep, self, s.ObjectClass, nil, Nil, Nil, nil, "", nil, s.ObjectClass, false)
 }
 
+type sendCacheEntry struct {
+	class  *Class
+	method *method
+	gen    uint64
+}
+
 type irepProgram struct {
 	instructions []bytecode.Instruction
 	pcByOffset   map[int]int
 	lineAt       []int32
 	jumpAt       []int32
 	binaryOps    []binaryOp
+	fastCall     []uint8
+	definedAfter []bool
+	sendCache    []sendCacheEntry
 	hasBlocks    bool
 }
 
@@ -125,7 +134,34 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 			binaryOps[i] = binaryOpForName(irep.Syms[sym])
 		}
 	}
-	program := &irepProgram{instructions: instructions, pcByOffset: pcByOffset, lineAt: lineAt, jumpAt: jumpAt, binaryOps: binaryOps, hasBlocks: hasBlocks}
+	fastCall := make([]uint8, len(instructions))
+	definedAfter := make([]bool, len(instructions))
+	for i, in := range instructions {
+		switch in.Op {
+		case bytecode.OpSEND, bytecode.OpSSEND, bytecode.OpSEND0, bytecode.OpSSEND0, bytecode.OpSENDB, bytecode.OpSSENDB:
+			sym := int(in.Operands[1])
+			if sym < len(irep.Syms) {
+				name := irep.Syms[sym]
+				if binaryOpsByName[name] == binNone && name != "==" && name != "===" && name != "<=>" && name != "nil?" && name != "!" && name != "-@" && name != "~" {
+					fastCall[i] = 1
+				}
+			}
+			if (in.Op == bytecode.OpSEND || in.Op == bytecode.OpSSEND || in.Op == bytecode.OpSEND0 || in.Op == bytecode.OpSSEND0) && definedCallAfter(instructions, i, int(in.Operands[0]), irep.Syms) {
+				definedAfter[i] = true
+			}
+		}
+	}
+	program := &irepProgram{
+		instructions: instructions,
+		pcByOffset:   pcByOffset,
+		lineAt:       lineAt,
+		jumpAt:       jumpAt,
+		binaryOps:    binaryOps,
+		fastCall:     fastCall,
+		definedAfter: definedAfter,
+		sendCache:    make([]sendCacheEntry, len(instructions)),
+		hasBlocks:    hasBlocks,
+	}
 	s.programs[irep] = program
 	return program, nil
 }
@@ -199,6 +235,9 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 	lineAt := program.lineAt
 	jumpAt := program.jumpAt
 	binaryOps := program.binaryOps
+	fastCall := program.fastCall
+	definedAfter := program.definedAfter
+	sendCache := program.sendCache
 	evalForward := s.pendingEvalForward
 	s.pendingEvalForward = nil
 	// The prologue consumes the keyword hash with OPKARG, so a forwarding
@@ -607,6 +646,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			b := irep.Syms[in.Operands[1]]
 			if m, ok := targetClass.lookup(b); ok {
 				targetClass.methods[a] = m
+				s.methodGeneration++
 			} else {
 				sig := &unwindSignal{kind: unwindException, value: s.newNameError(b, s.classValue(targetClass))}
 				np, rv, done, fatal := handle(sig, in.Offset)
@@ -637,6 +677,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			delete(targetClass.methods, name)
 			targetClass.undefMethods[name] = true
+			s.methodGeneration++
 
 		case bytecode.OpSCLASS:
 			a := int(in.Operands[0])
@@ -1468,9 +1509,20 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				continue
 			}
 			name := irep.Syms[in.Operands[1]]
-			if binaryOpsByName[name] == binNone && name != "==" && name != "===" && name != "<=>" && name != "nil?" && name != "!" && name != "-@" && name != "~" {
+			if fastCall[pc] != 0 {
 				if _, isClass := s.asClass(recv); !isClass {
-					if m, ok := s.classOf(recv).lookup(name); ok {
+					recvClass := s.classOf(recv)
+					entry := &sendCache[pc]
+					var m *method
+					if entry.gen == s.methodGeneration && entry.class == recvClass {
+						m = entry.method
+					} else if found, ok := recvClass.lookup(name); ok {
+						entry.class = recvClass
+						entry.method = found
+						entry.gen = s.methodGeneration
+						m = found
+					}
+					if m != nil {
 						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
 							np, rv, done, fatal := dispatch(err, in.Offset)
 							if fatal != nil {
@@ -1744,7 +1796,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if in.Op == bytecode.OpSEND0 {
 				recv = regs[a]
 			}
-			if definedCallAfter(instructions, pc, a, irep.Syms) {
+			if definedAfter[pc] {
 				name := irep.Syms[in.Operands[1]]
 				s.definedKind, s.definedSet = "method", true
 				s.definedNil = !s.methodDefinedFor(recv, name)
@@ -1753,6 +1805,52 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 				regs[a] = Nil
 				continue
+			}
+			if fastCall[pc] != 0 {
+				name := irep.Syms[in.Operands[1]]
+				if _, isClass := s.asClass(recv); !isClass {
+					recvClass := s.classOf(recv)
+					entry := &sendCache[pc]
+					var m *method
+					if entry.gen == s.methodGeneration && entry.class == recvClass {
+						m = entry.method
+					} else if found, ok := recvClass.lookup(name); ok {
+						entry.class = recvClass
+						entry.method = found
+						entry.gen = s.methodGeneration
+						m = found
+					}
+					if m != nil {
+						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						if line := lineAt[pc]; line != 0 {
+							s.frames[len(s.frames)-1].line = int(line)
+						}
+						result, err := s.invoke(ctx, m, recv, nil, Nil, Nil)
+						if err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						regs[in.Operands[0]] = result
+						continue
+					}
+				}
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, irep.Syms[in.Operands[1]]); err != nil {
@@ -1790,7 +1888,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if in.Op == bytecode.OpSEND {
 				recv = regs[a]
 			}
-			if definedCallAfter(instructions, pc, a, irep.Syms) {
+			if definedAfter[pc] {
 				name := irep.Syms[in.Operands[1]]
 				s.definedKind, s.definedSet = "method", true
 				s.definedNil = !s.methodDefinedFor(recv, name)
@@ -1814,6 +1912,23 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				if result, ok := binaryValueOp(recv, op, right); ok {
 					regs[a] = result
 					continue
+				}
+				if op == binShl && recv.Kind() == KindObject && recv.obj != nil && !recv.obj.frozen {
+					if data, ok := recv.obj.data.(*arrayData); ok {
+						if err := s.appendArrayValue(data, right); err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						regs[a] = recv
+						continue
+					}
 				}
 			}
 			var args []Value
@@ -1842,9 +1957,20 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 			}
 			name := irep.Syms[in.Operands[1]]
-			if binaryOpsByName[name] == binNone && name != "==" && name != "===" && name != "<=>" && name != "nil?" && name != "!" && name != "-@" && name != "~" {
+			if fastCall[pc] != 0 {
 				if _, isClass := s.asClass(recv); !isClass {
-					if m, ok := s.classOf(recv).lookup(name); ok {
+					recvClass := s.classOf(recv)
+					entry := &sendCache[pc]
+					var m *method
+					if entry.gen == s.methodGeneration && entry.class == recvClass {
+						m = entry.method
+					} else if found, ok := recvClass.lookup(name); ok {
+						entry.class = recvClass
+						entry.method = found
+						entry.gen = s.methodGeneration
+						m = found
+					}
+					if m != nil {
 						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
 							np, rv, done, fatal := dispatch(err, in.Offset)
 							if fatal != nil {

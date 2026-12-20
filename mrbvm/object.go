@@ -437,6 +437,9 @@ func (c *Class) applyVisibility(name string) {
 }
 
 func (c *Class) define(name string, fn NativeFunc) {
+	if c.state != nil {
+		c.state.methodGeneration++
+	}
 	if c.singletonOf != nil {
 		c.singletonOf.classMethods[name] = &method{owner: c, name: name, native: fn}
 		if c.defaultVisibility == "private" {
@@ -460,6 +463,9 @@ func (c *Class) define(name string, fn NativeFunc) {
 }
 
 func (c *Class) defineIrep(name string, irep *Irep) {
+	if c.state != nil {
+		c.state.methodGeneration++
+	}
 	if c.singletonOf != nil {
 		c.singletonOf.classMethods[name] = &method{owner: c, name: name, irep: irep}
 		delete(c.singletonOf.undefMethods, name)
@@ -494,6 +500,9 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 }
 
 func (c *Class) defineClassIrep(name string, irep *Irep) {
+	if c.state != nil {
+		c.state.methodGeneration++
+	}
 	c.classMethods[name] = &method{owner: c, name: name, irep: irep}
 	delete(c.undefMethods, name)
 	c.noteDefinition(name)

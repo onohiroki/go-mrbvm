@@ -2376,31 +2376,34 @@ func splitRunes(text string, limit int) []string {
 }
 
 func splitWhitespace(text string, limit int) []string {
+	if limit <= 0 {
+		parts := strings.Fields(text)
+		if limit < 0 && len(text) > 0 {
+			last, _ := utf8.DecodeLastRuneInString(text)
+			if unicode.IsSpace(last) {
+				parts = append(parts, "")
+			}
+		}
+		return parts
+	}
 	runes := []rune(text)
 	position := 0
 	for position < len(runes) && unicode.IsSpace(runes[position]) {
 		position++
 	}
-	if limit > 0 {
-		parts := make([]string, 0, limit)
-		for len(parts) < limit-1 && position < len(runes) {
-			start := position
-			for position < len(runes) && !unicode.IsSpace(runes[position]) {
-				position++
-			}
-			parts = append(parts, string(runes[start:position]))
-			for position < len(runes) && unicode.IsSpace(runes[position]) {
-				position++
-			}
+	parts := make([]string, 0, limit)
+	for len(parts) < limit-1 && position < len(runes) {
+		start := position
+		for position < len(runes) && !unicode.IsSpace(runes[position]) {
+			position++
 		}
-		if position < len(runes) {
-			parts = append(parts, string(runes[position:]))
+		parts = append(parts, string(runes[start:position]))
+		for position < len(runes) && unicode.IsSpace(runes[position]) {
+			position++
 		}
-		return parts
 	}
-	parts := strings.Fields(text)
-	if limit < 0 && len(runes) > 0 && unicode.IsSpace(runes[len(runes)-1]) {
-		parts = append(parts, "")
+	if position < len(runes) {
+		parts = append(parts, string(runes[position:]))
 	}
 	return parts
 }

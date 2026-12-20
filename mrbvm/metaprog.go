@@ -406,6 +406,7 @@ func (s *State) metaprogDefineSingletonMethod(ctx context.Context, self Value, a
 				copied.originalName = data.method.name
 			}
 			class.classMethods[name] = &copied
+			s.methodGeneration++
 			if err := s.notifyMethodDefinition(ctx, class, name); err != nil {
 				return Nil, err
 			}
@@ -416,6 +417,7 @@ func (s *State) metaprogDefineSingletonMethod(ctx context.Context, self Value, a
 			return Nil, err
 		}
 		singleton.methods[name] = copied
+		s.methodGeneration++
 		if err := s.notifyMethodDefinition(ctx, singleton, name); err != nil {
 			return Nil, err
 		}
@@ -427,12 +429,14 @@ func (s *State) metaprogDefineSingletonMethod(ctx context.Context, self Value, a
 		if class, isClass := s.asClass(self); isClass {
 			methodValue := &method{owner: class, name: name, irep: data.irep, body: &copyData}
 			class.classMethods[name] = methodValue
+			s.methodGeneration++
 			if err := s.notifyMethodDefinition(ctx, class, name); err != nil {
 				return Nil, err
 			}
 		} else {
 			methodValue := &method{owner: singleton, name: name, irep: data.irep, body: &copyData}
 			singleton.methods[name] = methodValue
+			s.methodGeneration++
 			if err := s.notifyMethodDefinition(ctx, singleton, name); err != nil {
 				return Nil, err
 			}
@@ -702,6 +706,7 @@ func (s *State) metaprogRemoveMethod(ctx context.Context, self Value, args []Val
 	}
 	for _, name := range names {
 		delete(class.methods, name)
+		s.methodGeneration++
 	}
 	if _, found := class.lookupClassMethod("method_removed"); found {
 		for _, name := range names {

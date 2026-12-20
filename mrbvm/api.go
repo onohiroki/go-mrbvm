@@ -93,6 +93,9 @@ func (c *Class) Define(name string, fn Func) {
 
 // DefineClassMethod defines a class-level method.
 func (c *Class) DefineClassMethod(name string, fn Func) {
+	if c.state != nil {
+		c.state.methodGeneration++
+	}
 	c.classMethods[name] = &method{owner: c, name: name, native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return fn(ctx, stateFromClass(c), self, args, block)
 	}}

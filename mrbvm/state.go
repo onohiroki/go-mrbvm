@@ -200,6 +200,9 @@ type State struct {
 	gcEnabled          bool
 	gcGenerational     bool
 	ancestryGeneration uint32
+	methodGeneration   uint64
+	indexOpCache       methodCacheEntry
+	setIndexOpCache    methodCacheEntry
 
 	policy             *sandbox.Policy
 	maxInstructions    uint64
@@ -616,6 +619,7 @@ func New(opts Options) *State {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+name+"'")}
 			}
 			class.classMethods[name] = m
+			s.methodGeneration++
 			if !class.privateMethods[name] {
 				class.privateMethods[name] = true
 				s.privateMethodCount++
@@ -668,6 +672,7 @@ func New(opts Options) *State {
 			}
 			delete(class.methods, name)
 			class.undefMethods[name] = true
+			s.methodGeneration++
 		}
 		return self, nil
 	})
@@ -755,6 +760,7 @@ func New(opts Options) *State {
 			if err != nil {
 				return Nil, err
 			}
+			s.methodGeneration++
 			if class.singletonOf != nil {
 				class.singletonOf.classMethods[name] = copied
 				if class.defaultVisibility == "private" {
@@ -776,6 +782,7 @@ func New(opts Options) *State {
 			copyData := *data
 			copyData.mid = name
 			methodValue := &method{owner: class, name: name, irep: data.irep, body: &copyData}
+			s.methodGeneration++
 			if class.singletonOf != nil {
 				class.singletonOf.classMethods[name] = methodValue
 				if class.defaultVisibility == "private" {
@@ -900,6 +907,7 @@ func New(opts Options) *State {
 		if !found {
 			constantScope.included = append(constantScope.included, module)
 			s.ancestryGeneration++
+			s.methodGeneration++
 		}
 		return target, nil
 	})
@@ -935,6 +943,7 @@ func New(opts Options) *State {
 			instance := &method{owner: class, name: name, native: fn, notImplemented: true}
 			class.methods[name] = instance
 			class.classMethods[name] = &method{owner: class, name: name, native: fn, notImplemented: true}
+			s.methodGeneration++
 		}
 		return Nil, nil
 	})
@@ -1723,6 +1732,7 @@ func includeModule(class, module *Class) {
 		class.included = append(class.included, module)
 		if class.state != nil {
 			class.state.ancestryGeneration++
+			class.state.methodGeneration++
 		}
 	}
 }
@@ -1735,6 +1745,7 @@ func (s *State) copyInheritedMethod(class *Class, name string) {
 		copied := *m
 		copied.owner = class
 		class.methods[name] = &copied
+		s.methodGeneration++
 	}
 }
 
@@ -1869,7 +1880,7 @@ func (s *State) arrayRepeatMethod(ctx context.Context, self Value, args []Value,
 }
 
 func (s *State) joinArrayValues(ctx context.Context, data *arrayData, separator string, seen map[*arrayData]bool) (string, error) {
-	var parts []string
+	parts := make([]string, 0, len(data.values))
 	for i := 0; i < len(data.values); i++ {
 		value := data.values[i]
 		if value.obj != nil {
@@ -1885,6 +1896,12 @@ func (s *State) joinArrayValues(ctx context.Context, data *arrayData, separator 
 				}
 				parts = append(parts, joined)
 				continue
+			}
+			if value.Kind() == KindString {
+				if text, ok := value.obj.data.(*stringData); ok {
+					parts = append(parts, text.str())
+					continue
+				}
 			}
 		}
 		if value.Kind() == KindObject {
@@ -2357,6 +2374,7 @@ func (s *State) classAliasMethod(ctx context.Context, self Value, args []Value, 
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+oldName+"'")}
 		}
 		class.singletonOf.classMethods[newName] = m
+		s.methodGeneration++
 		s.noteOperatorDefinition(newName)
 		s.noteOperatorDefinition(oldName)
 		return self, nil
@@ -2370,6 +2388,7 @@ func (s *State) classAliasMethod(ctx context.Context, self Value, args []Value, 
 		owner = class
 	}
 	class.methods[newName] = m
+	s.methodGeneration++
 	if owner.privateMethods[oldName] {
 		class.privateMethods[newName] = true
 	} else if owner.protectedMethods[oldName] {
@@ -2441,6 +2460,7 @@ func (s *State) classRemoveMethod(ctx context.Context, self Value, args []Value,
 	for _, nameValue := range names {
 		name := nameValue.String()
 		delete(class.methods, name)
+		s.methodGeneration++
 		s.noteOperatorDefinition(name)
 	}
 	return self, nil
@@ -2760,6 +2780,7 @@ func (s *State) includeFeatures(base, module *Class, prepend bool) {
 		}
 		base.prepended = append(base.prepended, module)
 		s.ancestryGeneration++
+		s.methodGeneration++
 		return
 	}
 	for _, prepended := range base.prepended {
@@ -2774,6 +2795,7 @@ func (s *State) includeFeatures(base, module *Class, prepend bool) {
 	}
 	base.included = append(base.included, module)
 	s.ancestryGeneration++
+	s.methodGeneration++
 }
 
 func (s *State) objectClassMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -3917,11 +3939,50 @@ func (s *State) arrayPushMethod(ctx context.Context, self Value, args []Value, k
 	if !ok {
 		return Nil, fmt.Errorf("mrbvm: not an array")
 	}
-	if err := s.checkArraySize(len(data.values) + len(args)); err != nil {
+	need := len(data.values) + len(args)
+	if err := s.checkArraySize(need); err != nil {
 		return Nil, err
 	}
-	data.values = append(data.values, args...)
+	if len(args) == 1 {
+		if err := s.appendArrayValue(data, args[0]); err != nil {
+			return Nil, err
+		}
+		return self, nil
+	}
+	values := data.values
+	if need > cap(values) {
+		newCap := cap(values) * 2
+		if newCap < 4 {
+			newCap = 4
+		}
+		if newCap < need {
+			newCap = need
+		}
+		grown := make([]Value, len(values), newCap)
+		copy(grown, values)
+		values = grown
+	}
+	data.values = append(values, args...)
 	return self, nil
+}
+
+func (s *State) appendArrayValue(data *arrayData, value Value) error {
+	need := len(data.values) + 1
+	if err := s.checkArraySize(need); err != nil {
+		return err
+	}
+	values := data.values
+	if need > cap(values) {
+		newCap := cap(values) * 2
+		if newCap < 4 {
+			newCap = 4
+		}
+		grown := make([]Value, len(values), newCap)
+		copy(grown, values)
+		values = grown
+	}
+	data.values = append(values, value)
+	return nil
 }
 
 func (s *State) arraySetMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -4709,7 +4770,15 @@ func (s *State) compareValues(ctx context.Context, left, right Value, block Valu
 		}
 		return s.orderingResult(ctx, left, right, result)
 	}
-	result, err := s.call(ctx, left, "<=>", []Value{right}, Nil, Nil)
+	if !s.bopRedefined {
+		if cmp, ok := compareNative(left, right); ok {
+			return cmp, nil
+		}
+	}
+	args := s.acquireValues(1)
+	args[0] = right
+	result, err := s.call(ctx, left, "<=>", args, Nil, Nil)
+	s.releaseValues(args)
 	if err != nil {
 		return 0, err
 	}
@@ -5263,9 +5332,37 @@ func (s *State) usesBuiltinMethod(recv Value, name string, builtin *method) bool
 	return ok && m == builtin
 }
 
+type methodCacheEntry struct {
+	class  *Class
+	method *method
+	gen    uint64
+	valid  bool
+}
+
 func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
-	if s.usesBuiltinMethod(recv, "[]", s.arrayIndexBuiltin) {
-		return s.index(ctx, recv, index)
+	if _, isClass := s.asClass(recv); !isClass {
+		recvClass := s.classOf(recv)
+		cache := &s.indexOpCache
+		if !cache.valid || cache.gen != s.methodGeneration || cache.class != recvClass {
+			m, ok := recvClass.lookup("[]")
+			if !ok {
+				m = nil
+			}
+			cache.class = recvClass
+			cache.method = m
+			cache.gen = s.methodGeneration
+			cache.valid = true
+		}
+		if cache.method == s.arrayIndexBuiltin {
+			return s.index(ctx, recv, index)
+		}
+		if cache.method != nil {
+			args := s.acquireValues(1)
+			args[0] = index
+			result, err := s.invoke(ctx, cache.method, recv, args, Nil, Nil)
+			s.releaseValues(args)
+			return result, err
+		}
 	}
 	args := s.acquireValues(1)
 	args[0] = index
@@ -5275,8 +5372,30 @@ func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
 }
 
 func (s *State) setIndexOp(ctx context.Context, recv, index, value Value) (Value, error) {
-	if s.usesBuiltinMethod(recv, "[]=", s.arraySetBuiltin) {
-		return s.setIndex(ctx, recv, index, value)
+	if _, isClass := s.asClass(recv); !isClass {
+		recvClass := s.classOf(recv)
+		cache := &s.setIndexOpCache
+		if !cache.valid || cache.gen != s.methodGeneration || cache.class != recvClass {
+			m, ok := recvClass.lookup("[]=")
+			if !ok {
+				m = nil
+			}
+			cache.class = recvClass
+			cache.method = m
+			cache.gen = s.methodGeneration
+			cache.valid = true
+		}
+		if cache.method == s.arraySetBuiltin {
+			return s.setIndex(ctx, recv, index, value)
+		}
+		if cache.method != nil {
+			args := s.acquireValues(2)
+			args[0] = index
+			args[1] = value
+			result, err := s.invoke(ctx, cache.method, recv, args, Nil, Nil)
+			s.releaseValues(args)
+			return result, err
+		}
 	}
 	args := s.acquireValues(2)
 	args[0] = index
