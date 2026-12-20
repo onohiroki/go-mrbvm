@@ -1,0 +1,48 @@
+=== versions ===
+python  : Python 3.15.3
+ruby    : ruby 4.0.7 (2026-09-15 revision 229531a6cf) +PRISM [arm64-darwin27]
+mruby   : mruby 4.1.1 (2026-12-10)
+mrbc    : mrbc RITE0400 (unknown unknown unknown) Parser: Prism-1.9.0
+gomrbc  : gomrbc 0.3.2 (mruby 4.1.1 / RITE 04.00)
+gomruby : gomruby 0.3.1 (go-mrbvm, mruby 4.1.1 / RITE 04.00)
+py2mrb  : py2mrb 0.3.2
+
+=== cross ===
+prepare config_graph/(go-mrbc): 80.4 ms
+prepare config_graph/(mrbc): 2.8 ms
+prepare config_graph/(py2mrb): 8.3 ms
+prepare report_csv/(go-mrbc): 80.3 ms
+prepare report_csv/(mrbc): 2.6 ms
+prepare report_csv/(py2mrb): 8.3 ms
+prepare template_render/(go-mrbc): 81.4 ms
+prepare template_render/(mrbc): 2.8 ms
+prepare template_render/(py2mrb): 8.3 ms
+prepare word_freq/(go-mrbc): 80.9 ms
+prepare word_freq/(mrbc): 2.8 ms
+prepare word_freq/(py2mrb): 8.3 ms
+workload         target                median ms     min ms    vs mruby
+--------------------------------------------------------------------------
+config_graph     mruby (go-mrbc)             3.2        3.1       1.00x
+config_graph     go-mrbvm (go-mrbc)         13.9       13.9       4.37x
+config_graph     mruby (mrbc)                3.2        3.2       1.00x
+config_graph     go-mrbvm (mrbc)            13.6       13.6       4.27x
+config_graph     mruby (py2mrb)             83.8       83.1       1.00x
+config_graph     go-mrbvm (py2mrb)         896.9      896.8      10.70x
+report_csv       mruby (go-mrbc)             5.3        5.1       1.00x
+report_csv       go-mrbvm (go-mrbc)         27.8       27.4       5.21x
+report_csv       mruby (mrbc)                4.4        4.3       1.00x
+report_csv       go-mrbvm (mrbc)            27.4       27.3       6.29x
+report_csv       mruby (py2mrb)            126.6      125.1       1.00x
+report_csv       go-mrbvm (py2mrb)        1539.4     1537.2      12.16x
+template_render  mruby (go-mrbc)             2.6        2.6       1.00x
+template_render  go-mrbvm (go-mrbc)          6.7        6.6       2.54x
+template_render  mruby (mrbc)                2.7        2.6       1.00x
+template_render  go-mrbvm (mrbc)             6.8        6.8       2.55x
+template_render  mruby (py2mrb)             74.2       74.0       1.00x
+template_render  go-mrbvm (py2mrb)         929.5      921.1      12.53x
+word_freq        mruby (go-mrbc)             3.3        3.3       1.00x
+word_freq        go-mrbvm (go-mrbc)         24.4       24.4       7.31x
+word_freq        mruby (mrbc)                3.4        3.3       1.00x
+word_freq        go-mrbvm (mrbc)            24.8       24.1       7.32x
+word_freq        mruby (py2mrb)            129.0      128.6       1.00x
+word_freq        go-mrbvm (py2mrb)        2145.9     2135.6      16.64x

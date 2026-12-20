@@ -11,6 +11,29 @@ The command writes `benchmark/latest.txt`. Keep a baseline for each release
 when the machine and Go version are recorded alongside it. Benchmarks are
 machine-dependent; do not use cross-machine numbers as a hard CI gate.
 
+## Macro-language benchmark
+
+`benchmark/macro/` compares realistic macro workloads across CPython, CRuby,
+C mruby 4.1.1, `go-mrbc+go-mrbvm`, and `py2mrb+go-mrbvm`.
+
+```sh
+python3 benchmark/macro/tools/run_bench.py --mode source
+python3 benchmark/macro/tools/run_bench.py --mode cross
+```
+
+Current findings and the precompilation comparison are in
+[`benchmark/macro/README.md`](macro/README.md). In summary:
+
+- `go-mrbc` / `go-mrbvm` are still slower than C mruby; Ruby bytecode runs
+  about 2.5x–7.3x slower on `go-mrbvm`, and source-mode runs pay about 80 ms
+  of go-mrbc compilation per invocation.
+- `py2mrb+go-mrbvm` is much slower (about 10.7x–16.6x slower than C mruby on
+  the same py2mrb bytecode).
+- Reusable macros should be compiled to `.mrb` ahead of time. On these
+  workloads precompiling gives a 3.9x–13.2x speedup for `go-mrbc+go-mrbvm`
+  (the py2mrb compiler itself is only ~8 ms, but precompiling still removes
+  compile-time work and the compiler from production).
+
 ## Bundle benchmark
 
 `make bundle-bench` runs `benchmark/bundlebench`, which builds `gomruby`,

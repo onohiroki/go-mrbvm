@@ -1,0 +1,32 @@
+=== versions ===
+python  : Python 3.15.3
+ruby    : ruby 4.0.7 (2026-09-15 revision 229531a6cf) +PRISM [arm64-darwin27]
+mruby   : mruby 4.1.1 (2026-12-10)
+mrbc    : mrbc RITE0400 (unknown unknown unknown) Parser: Prism-1.9.0
+gomrbc  : gomrbc 0.3.2 (mruby 4.1.1 / RITE 04.00)
+gomruby : gomruby 0.3.1 (go-mrbvm, mruby 4.1.1 / RITE 04.00)
+py2mrb  : py2mrb 0.3.2
+
+=== source ===
+workload         target              median ms     min ms  vs CPython
+------------------------------------------------------------------------
+config_graph     CPython                  12.2       12.0       1.00x
+config_graph     CRuby                     6.9        6.7       0.56x
+config_graph     mruby                     3.3        3.2       0.27x
+config_graph     go-mrbc+go-mrbvm         95.6       95.0       7.86x
+config_graph     py2mrb+go-mrbvm         930.6      927.4      76.51x
+report_csv       CPython                  13.2       13.1       1.00x
+report_csv       CRuby                     8.5        8.3       0.65x
+report_csv       mruby                     4.5        4.5       0.34x
+report_csv       go-mrbc+go-mrbvm        109.4      109.1       8.32x
+report_csv       py2mrb+go-mrbvm        1601.4     1585.8     121.74x
+template_render  CPython                  12.1       12.1       1.00x
+template_render  CRuby                     6.7        6.6       0.56x
+template_render  mruby                     2.8        2.6       0.23x
+template_render  go-mrbc+go-mrbvm         88.2       87.4       7.28x
+template_render  py2mrb+go-mrbvm         962.3      941.2      79.47x
+word_freq        CPython                  14.2       13.7       1.00x
+word_freq        CRuby                     8.1        7.9       0.57x
+word_freq        mruby                     3.9        3.7       0.27x
+word_freq        go-mrbc+go-mrbvm        111.4      110.8       7.83x
+word_freq        py2mrb+go-mrbvm        2327.5     2306.0     163.53x
