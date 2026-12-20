@@ -1467,8 +1467,45 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				pc = np - 1
 				continue
 			}
+			name := irep.Syms[in.Operands[1]]
+			if binaryOpsByName[name] == binNone && name != "==" && name != "===" && name != "<=>" && name != "nil?" && name != "!" && name != "-@" && name != "~" {
+				if _, isClass := s.asClass(recv); !isClass {
+					if m, ok := s.classOf(recv).lookup(name); ok {
+						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						if line := lineAt[pc]; line != 0 {
+							s.frames[len(s.frames)-1].line = int(line)
+						}
+						result, err := s.invoke(ctx, m, recv, args, kw, block)
+						s.releaseValues(args)
+						if err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						regs[in.Operands[0]] = result
+						continue
+					}
+					// method_missing: fall through to slow path
+				}
+			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
-				if err := s.privateCallError(recv, self, irep.Syms[in.Operands[1]]); err != nil {
+				if err := s.privateCallError(recv, self, name); err != nil {
 					np, rv, done, fatal := dispatch(err, in.Offset)
 					if fatal != nil {
 						return Nil, fatal
@@ -1483,7 +1520,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if line := lineAt[pc]; line != 0 {
 				s.frames[len(s.frames)-1].line = int(line)
 			}
-			result, err := s.call(ctx, recv, irep.Syms[in.Operands[1]], args, kw, block)
+			result, err := s.call(ctx, recv, name, args, kw, block)
 			s.releaseValues(args)
 			if err != nil {
 				np, rv, done, fatal := dispatch(err, in.Offset)
@@ -1804,8 +1841,45 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					continue
 				}
 			}
+			name := irep.Syms[in.Operands[1]]
+			if binaryOpsByName[name] == binNone && name != "==" && name != "===" && name != "<=>" && name != "nil?" && name != "!" && name != "-@" && name != "~" {
+				if _, isClass := s.asClass(recv); !isClass {
+					if m, ok := s.classOf(recv).lookup(name); ok {
+						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						if line := lineAt[pc]; line != 0 {
+							s.frames[len(s.frames)-1].line = int(line)
+						}
+						result, err := s.invoke(ctx, m, recv, args, kw, block)
+						s.releaseValues(args)
+						if err != nil {
+							np, rv, done, fatal := dispatch(err, in.Offset)
+							if fatal != nil {
+								return Nil, fatal
+							}
+							if done {
+								return rv, nil
+							}
+							pc = np - 1
+							continue
+						}
+						regs[in.Operands[0]] = result
+						continue
+					}
+					// method_missing: fall through to slow path
+				}
+			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
-				if err := s.privateCallError(recv, self, irep.Syms[in.Operands[1]]); err != nil {
+				if err := s.privateCallError(recv, self, name); err != nil {
 					np, rv, done, fatal := dispatch(err, in.Offset)
 					if fatal != nil {
 						return Nil, fatal
@@ -1820,7 +1894,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if line := lineAt[pc]; line != 0 {
 				s.frames[len(s.frames)-1].line = int(line)
 			}
-			result, err := s.call(ctx, recv, irep.Syms[in.Operands[1]], args, kw, block)
+			result, err := s.call(ctx, recv, name, args, kw, block)
 			s.releaseValues(args)
 			if err != nil {
 				np, rv, done, fatal := dispatch(err, in.Offset)

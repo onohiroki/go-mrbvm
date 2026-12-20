@@ -5025,6 +5025,29 @@ func (s *State) newVisibilityError(kind, name string, recv Value) Value {
 	return exception
 }
 
+func (s *State) visibilityErrorForMethod(m *method, recv, self Value, name string) error {
+	if s.privateMethodCount == 0 && s.protectedCount == 0 {
+		return nil
+	}
+	if self.obj != nil && recv.obj == self.obj {
+		return nil
+	}
+	owner := m.owner
+	if owner == nil {
+		owner = s.classOf(recv)
+	}
+	if owner.privateMethods[name] {
+		return &unwindSignal{kind: unwindException, value: s.newVisibilityError("private", name, recv)}
+	}
+	if s.protectedCount > 0 && owner.protectedMethods[name] {
+		callerClass := s.classOf(self)
+		if callerClass != owner && !s.classIsSubclass(callerClass, owner) {
+			return &unwindSignal{kind: unwindException, value: s.newVisibilityError("protected", name, recv)}
+		}
+	}
+	return nil
+}
+
 func (s *State) privateCallError(recv, self Value, name string) error {
 	if s.privateMethodCount == 0 && s.protectedCount == 0 && s.classPrivateCount == 0 {
 		return nil
