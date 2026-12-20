@@ -115,6 +115,8 @@ type Class struct {
 	privateMethods        map[string]bool
 	protectedMethods      map[string]bool
 	state                 *State
+	ancestorCache         []*Class
+	ancestorGen           uint32
 }
 
 type method struct {
@@ -348,6 +350,14 @@ func newClass(name string, super *Class) *Class {
 // classAncestors returns the method lookup order: prepended modules, the
 // class itself, included modules (last included first), then the superclass.
 func classAncestors(c *Class) []*Class {
+	if c == nil {
+		return nil
+	}
+	if c.state != nil {
+		if cached := c.ancestorCache; cached != nil && c.ancestorGen == c.state.ancestryGeneration {
+			return cached
+		}
+	}
 	result := make([]*Class, 0, 8)
 	path := make(map[*Class]bool)
 	var visit func(*Class)
@@ -367,6 +377,10 @@ func classAncestors(c *Class) []*Class {
 		visit(current.super)
 	}
 	visit(c)
+	if c.state != nil {
+		c.ancestorCache = result
+		c.ancestorGen = c.state.ancestryGeneration
+	}
 	return result
 }
 

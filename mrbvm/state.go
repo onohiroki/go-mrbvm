@@ -189,16 +189,17 @@ type State struct {
 	// decide whether they may take their native fast path.
 	bopRedefined bool
 
-	frames            []callFrame
-	callDepth         int
-	programs          map[*Irep]*irepProgram
-	stringPlusBuiltin *method
-	objectEqBuiltin   *method
-	regFree           [][]Value
-	argFree           [][]Value
-	envFree           []*environment
-	gcEnabled         bool
-	gcGenerational    bool
+	frames             []callFrame
+	callDepth          int
+	programs           map[*Irep]*irepProgram
+	stringPlusBuiltin  *method
+	objectEqBuiltin    *method
+	regFree            [][]Value
+	argFree            [][]Value
+	envFree            []*environment
+	gcEnabled          bool
+	gcGenerational     bool
+	ancestryGeneration uint32
 
 	policy             *sandbox.Policy
 	maxInstructions    uint64
@@ -898,6 +899,7 @@ func New(opts Options) *State {
 		}
 		if !found {
 			constantScope.included = append(constantScope.included, module)
+			s.ancestryGeneration++
 		}
 		return target, nil
 	})
@@ -1719,6 +1721,9 @@ func includeModule(class, module *Class) {
 	}
 	if !found {
 		class.included = append(class.included, module)
+		if class.state != nil {
+			class.state.ancestryGeneration++
+		}
 	}
 }
 
@@ -2754,6 +2759,7 @@ func (s *State) includeFeatures(base, module *Class, prepend bool) {
 			}
 		}
 		base.prepended = append(base.prepended, module)
+		s.ancestryGeneration++
 		return
 	}
 	for _, prepended := range base.prepended {
@@ -2767,6 +2773,7 @@ func (s *State) includeFeatures(base, module *Class, prepend bool) {
 		}
 	}
 	base.included = append(base.included, module)
+	s.ancestryGeneration++
 }
 
 func (s *State) objectClassMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
