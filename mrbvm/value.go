@@ -110,11 +110,17 @@ func stringValues(parts []string) []Value {
 	holders := make([]inlineStringObject, len(parts))
 	values := make([]Value, len(parts))
 	for i, part := range parts {
-		holders[i].data.raw = part
-		holders[i].obj.data = &holders[i].data
-		values[i] = Value{kind: KindString, obj: &holders[i].obj}
+		setStringValue(holders, values, i, part)
 	}
 	return values
+}
+
+// setStringValue stores a string in a preallocated holder/value list pair.
+func setStringValue(holders []inlineStringObject, values []Value, i int, text string) {
+	holder := &holders[i]
+	holder.data.raw = text
+	holder.obj.data = &holder.data
+	values[i] = Value{kind: KindString, obj: &holder.obj}
 }
 
 // SymbolValue returns a symbol value.

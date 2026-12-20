@@ -300,7 +300,9 @@ func memsizeOfObjectUnique(object *Object, seen *memsizeSeen) int64 {
 	switch data := object.data.(type) {
 	case *stringData:
 		size += objectSpaceStringSize + memsizeString(seen, data.raw)
-		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.buffer)), cap(data.buffer), 1)
+		if data.buffer != nil {
+			size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(*data.buffer)), cap(*data.buffer), 1)
+		}
 	case *arrayData:
 		size += objectSpaceArraySize
 		size += memsizeSlice(seen, unsafe.Pointer(unsafe.SliceData(data.values)), cap(data.values), objectSpaceValueSize)
@@ -420,7 +422,11 @@ func memsizeOfObject(object *Object) int64 {
 	}
 	switch data := object.data.(type) {
 	case *stringData:
-		size += objectSpaceStringSize + int64(len(data.raw)+cap(data.buffer))
+		bufferCap := 0
+		if data.buffer != nil {
+			bufferCap = cap(*data.buffer)
+		}
+		size += objectSpaceStringSize + int64(len(data.raw)+bufferCap)
 	case *arrayData:
 		size += objectSpaceArraySize + int64(cap(data.values))*objectSpaceValueSize
 	case *hashData:

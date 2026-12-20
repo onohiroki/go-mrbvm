@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/onohiroki/go-mrbc/bytecode"
 	"github.com/onohiroki/go-mrbvm/sandbox"
@@ -1895,7 +1896,7 @@ func (s *State) arrayRepeatMethod(ctx context.Context, self Value, args []Value,
 		}
 		return ArrayValue(result), nil
 	}
-	joined, err := s.joinArrayValues(ctx, arrayDataOfValue(self), args[0].ToS(), map[*arrayData]bool{})
+	joined, err := s.joinArrayValues(ctx, arrayDataOfValue(self), args[0].ToS())
 	if err != nil {
 		return Nil, err
 	}
@@ -1905,27 +1906,85 @@ func (s *State) arrayRepeatMethod(ctx context.Context, self Value, args []Value,
 	return StringValue(joined), nil
 }
 
-func (s *State) joinArrayValues(ctx context.Context, data *arrayData, separator string, seen map[*arrayData]bool) (string, error) {
-	parts := make([]string, 0, len(data.values))
+func (s *State) joinArrayValues(ctx context.Context, data *arrayData, separator string) (string, error) {
+	// Arrays of plain strings (the common Array#join case) can fill an
+	// exactly sized buffer directly, avoiding both the parts slice and
+	// builder regrowth.
+	if estimate, ok := joinStringEstimate(data, separator); ok {
+		if estimate == 0 {
+			return "", nil
+		}
+		buf := make([]byte, estimate)
+		pos := 0
+		sepLen := len(separator)
+		for i := 0; i < len(data.values); i++ {
+			if i > 0 && sepLen > 0 {
+				pos += copy(buf[pos:], separator)
+			}
+			data := data.values[i].obj.data.(*stringData)
+			if data.buffer != nil {
+				pos += copy(buf[pos:], data.str())
+			} else {
+				pos += copy(buf[pos:], data.raw)
+			}
+		}
+		return unsafe.String(unsafe.SliceData(buf), len(buf)), nil
+	}
+	var builder strings.Builder
+	var seen map[*arrayData]bool
+	if err := s.appendJoinedArray(ctx, &builder, data, separator, &seen); err != nil {
+		return "", err
+	}
+	return builder.String(), nil
+}
+
+// joinStringEstimate returns the exact joined length when every element is a
+// plain string; nested arrays and objects need to_s and fall back to growth.
+func joinStringEstimate(data *arrayData, separator string) (int, bool) {
+	n := len(data.values)
+	if n == 0 {
+		return 0, true
+	}
+	total := (n - 1) * len(separator)
+	for i := 0; i < n; i++ {
+		value := data.values[i]
+		if value.Kind() != KindString || value.obj == nil {
+			return 0, false
+		}
+		text, ok := value.obj.data.(*stringData)
+		if !ok {
+			return 0, false
+		}
+		total += text.len()
+	}
+	return total, true
+}
+
+func (s *State) appendJoinedArray(ctx context.Context, builder *strings.Builder, data *arrayData, separator string, seen *map[*arrayData]bool) error {
 	for i := 0; i < len(data.values); i++ {
+		if i > 0 {
+			builder.WriteString(separator)
+		}
 		value := data.values[i]
 		if value.obj != nil {
 			if nested, ok := value.obj.data.(*arrayData); ok {
-				if seen[nested] {
-					return "", &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "recursive array join")}
+				if *seen == nil {
+					*seen = make(map[*arrayData]bool)
 				}
-				seen[nested] = true
-				joined, err := s.joinArrayValues(ctx, nested, separator, seen)
-				delete(seen, nested)
+				if (*seen)[nested] {
+					return &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "recursive array join")}
+				}
+				(*seen)[nested] = true
+				err := s.appendJoinedArray(ctx, builder, nested, separator, seen)
+				delete(*seen, nested)
 				if err != nil {
-					return "", err
+					return err
 				}
-				parts = append(parts, joined)
 				continue
 			}
 			if value.Kind() == KindString {
 				if text, ok := value.obj.data.(*stringData); ok {
-					parts = append(parts, text.str())
+					builder.WriteString(text.str())
 					continue
 				}
 			}
@@ -1933,14 +1992,14 @@ func (s *State) joinArrayValues(ctx context.Context, data *arrayData, separator 
 		if value.Kind() == KindObject {
 			text, err := s.call(ctx, value, "to_s", nil, Nil, Nil)
 			if err != nil {
-				return "", err
+				return err
 			}
-			parts = append(parts, text.ToS())
+			builder.WriteString(text.ToS())
 			continue
 		}
-		parts = append(parts, value.ToS())
+		builder.WriteString(value.ToS())
 	}
-	return strings.Join(parts, separator), nil
+	return nil
 }
 
 func arrayDataOfValue(value Value) *arrayData {

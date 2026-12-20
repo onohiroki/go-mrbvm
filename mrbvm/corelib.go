@@ -1415,7 +1415,7 @@ func (s *State) arrayJoinMethod(ctx context.Context, self Value, args []Value, k
 	if len(args) > 0 && !args[0].IsNil() {
 		separator = args[0].ToS()
 	}
-	joined, err := s.joinArrayValues(ctx, arrayDataOfValue(self), separator, map[*arrayData]bool{})
+	joined, err := s.joinArrayValues(ctx, arrayDataOfValue(self), separator)
 	if err != nil {
 		return Nil, err
 	}
@@ -2309,22 +2309,225 @@ func (s *State) stringSplitMethod(ctx context.Context, self Value, args []Value,
 	if len(args) > 1 && args[1].Kind() == KindInt {
 		limit = int(args[1].Int())
 	}
-	var parts []string
+	var values []Value
 	switch {
 	case len(args) == 0 || args[0].IsNil():
-		parts = strings.Fields(text)
+		values = splitWhitespaceValues(text, limit)
 	default:
 		separator := args[0].String()
 		switch separator {
 		case " ":
-			parts = splitWhitespace(text, limit)
+			values = splitWhitespaceValues(text, limit)
 		case "":
-			parts = splitRunes(text, limit)
+			values = stringValues(splitRunes(text, limit))
 		default:
-			parts = splitSeparator(text, separator, limit)
+			values = splitSeparatorValues(text, separator, limit)
 		}
 	}
-	return ArrayValue(stringValues(parts)), nil
+	return ArrayValue(values), nil
+}
+
+// splitSeparatorValues splits a string by a literal separator directly into
+// string Values. The common un-limited forms avoid the intermediate []string
+// that strings.Split would allocate.
+func splitSeparatorValues(text, separator string, limit int) []Value {
+	if text == "" {
+		return make([]Value, 0)
+	}
+	if limit > 0 {
+		return stringValues(splitSeparator(text, separator, limit))
+	}
+	count := strings.Count(text, separator) + 1
+	holders := make([]inlineStringObject, count)
+	values := make([]Value, count)
+	n := 0
+	rest := text
+	if len(separator) == 1 {
+		sep := separator[0]
+		for {
+			index := strings.IndexByte(rest, sep)
+			if index < 0 {
+				setStringValue(holders, values, n, rest)
+				n++
+				break
+			}
+			setStringValue(holders, values, n, rest[:index])
+			n++
+			rest = rest[index+1:]
+		}
+	} else {
+		for {
+			index := strings.Index(rest, separator)
+			if index < 0 {
+				setStringValue(holders, values, n, rest)
+				n++
+				break
+			}
+			setStringValue(holders, values, n, rest[:index])
+			n++
+			rest = rest[index+len(separator):]
+		}
+	}
+	if limit == 0 {
+		for n > 0 && holders[n-1].data.raw == "" {
+			n--
+		}
+	}
+	return values[:n]
+}
+
+func asciiIsSpace(b byte) bool {
+	return b == ' ' || (b >= '\t' && b <= '\r')
+}
+
+// skipSpaces skips Unicode whitespace at the start of text[pos:].
+func skipSpaces(text string, pos int) int {
+	for pos < len(text) {
+		c := text[pos]
+		if c < utf8.RuneSelf {
+			if !asciiIsSpace(c) {
+				return pos
+			}
+			pos++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[pos:])
+		if !unicode.IsSpace(r) {
+			return pos
+		}
+		pos += size
+	}
+	return pos
+}
+
+// scanWordEnd returns the end of the non-whitespace run starting at pos.
+func scanWordEnd(text string, pos int) int {
+	for pos < len(text) {
+		c := text[pos]
+		if c < utf8.RuneSelf {
+			if asciiIsSpace(c) {
+				return pos
+			}
+			pos++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[pos:])
+		if unicode.IsSpace(r) {
+			return pos
+		}
+		pos += size
+	}
+	return pos
+}
+
+var asciiWhitespaceTable = [256]bool{
+	'\t': true, '\n': true, '\v': true, '\f': true, '\r': true, ' ': true,
+}
+
+// splitWhitespaceValues implements String#split for whitespace separators
+// without building an intermediate []string. ASCII input (the overwhelmingly
+// common case) uses a tight byte loop; Unicode text falls back to decoding
+// runes.
+func splitWhitespaceValues(text string, limit int) []Value {
+	if limit > 0 {
+		return stringValues(splitWhitespace(text, limit))
+	}
+	count := 0
+	wasSpace := true
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+		space := asciiWhitespaceTable[c]
+		if !space && wasSpace {
+			count++
+		}
+		wasSpace = space
+	}
+	if !ascii {
+		return splitUnicodeWhitespaceValues(text, limit)
+	}
+	trailing := false
+	if limit < 0 && len(text) > 0 && asciiWhitespaceTable[text[len(text)-1]] {
+		count++
+		trailing = true
+	}
+	if count == 0 {
+		return make([]Value, 0)
+	}
+	holders := make([]inlineStringObject, count)
+	values := make([]Value, count)
+	i := 0
+	pos := 0
+	for pos < len(text) {
+		for pos < len(text) && asciiWhitespaceTable[text[pos]] {
+			pos++
+		}
+		if pos >= len(text) {
+			break
+		}
+		start := pos
+		for pos < len(text) && !asciiWhitespaceTable[text[pos]] {
+			pos++
+		}
+		holder := &holders[i]
+		holder.data.raw = text[start:pos]
+		holder.obj.data = &holder.data
+		values[i] = Value{kind: KindString, obj: &holder.obj}
+		i++
+	}
+	if trailing {
+		holder := &holders[i]
+		holder.data.raw = ""
+		holder.obj.data = &holder.data
+		values[i] = Value{kind: KindString, obj: &holder.obj}
+	}
+	return values
+}
+
+// splitUnicodeWhitespaceValues handles whitespace splitting when the input
+// contains non-ASCII bytes.
+func splitUnicodeWhitespaceValues(text string, limit int) []Value {
+	count := 0
+	for pos := 0; pos < len(text); {
+		pos = skipSpaces(text, pos)
+		if pos >= len(text) {
+			break
+		}
+		count++
+		pos = scanWordEnd(text, pos)
+	}
+	trailing := false
+	if limit < 0 && len(text) > 0 {
+		last, _ := utf8.DecodeLastRuneInString(text)
+		if unicode.IsSpace(last) {
+			count++
+			trailing = true
+		}
+	}
+	if count == 0 {
+		return make([]Value, 0)
+	}
+	holders := make([]inlineStringObject, count)
+	values := make([]Value, count)
+	i := 0
+	for pos := 0; pos < len(text); {
+		pos = skipSpaces(text, pos)
+		if pos >= len(text) {
+			break
+		}
+		end := scanWordEnd(text, pos)
+		setStringValue(holders, values, i, text[pos:end])
+		i++
+		pos = end
+	}
+	if trailing {
+		setStringValue(holders, values, i, "")
+	}
+	return values
 }
 
 func splitSeparator(text, separator string, limit int) []string {

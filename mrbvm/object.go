@@ -7,12 +7,13 @@ import (
 )
 
 type stringData struct {
-	// raw holds the value when no mutation buffer is active. buffer holds
-	// pending appends so repeated String#<< grows amortised instead of
-	// copying the whole string each time. Use str/set/appendString/len
-	// rather than touching raw directly.
+	// raw holds the value when no mutation buffer is active. buffer points
+	// to pending appends so repeated String#<< grows amortised instead of
+	// copying the whole string each time. Keeping the buffer behind a
+	// pointer keeps stringData at 32 bytes for the common read-only string.
+	// Use str/set/appendString/len rather than touching raw directly.
 	raw    string
-	buffer []byte
+	buffer *[]byte
 	// hash caches the FNV-1a hash of raw for hash-table lookups; zero means
 	// it has not been computed since the last mutation.
 	hash uint32
@@ -623,7 +624,7 @@ func (s *State) classOf(v Value) *Class {
 // str returns the string payload, materialising any pending append buffer.
 func (d *stringData) str() string {
 	if d.buffer != nil {
-		d.raw = string(d.buffer)
+		d.raw = string(*d.buffer)
 		d.buffer = nil
 	}
 	return d.raw
@@ -664,15 +665,15 @@ func (d *stringData) appendString(value string) {
 		buffer := make([]byte, len(d.raw), len(d.raw)+len(value))
 		copy(buffer, d.raw)
 		d.raw = ""
-		d.buffer = buffer
+		d.buffer = &buffer
 	}
-	d.buffer = append(d.buffer, value...)
+	*d.buffer = append(*d.buffer, value...)
 }
 
 // len returns the current byte length without materialising the buffer.
 func (d *stringData) len() int {
 	if d.buffer != nil {
-		return len(d.buffer)
+		return len(*d.buffer)
 	}
 	return len(d.raw)
 }
