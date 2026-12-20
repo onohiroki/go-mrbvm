@@ -3557,8 +3557,15 @@ func (k hashKey) hash() uint64 {
 	}
 }
 
+const hashIndexMinEntries = 8
+
 func ensureHashIndex(data *hashData) {
 	if data.index != nil && data.indexBuilt == len(data.entries) {
+		return
+	}
+	if len(data.entries) < hashIndexMinEntries {
+		data.index = nil
+		data.indexBuilt = len(data.entries)
 		return
 	}
 	size := hashInitialSize
@@ -3586,6 +3593,11 @@ func ensureHashIndex(data *hashData) {
 }
 
 func addHashIndex(data *hashData, index int) {
+	if len(data.entries) < hashIndexMinEntries {
+		data.index = nil
+		data.indexBuilt = len(data.entries)
+		return
+	}
 	if data.index == nil || len(data.entries)*2 >= len(data.index) {
 		// Rebuild once the table would exceed a 50% load factor.
 		ensureHashIndex(data)
@@ -3621,6 +3633,14 @@ func appendHashEntry(entries []hashEntry, entry hashEntry) []hashEntry {
 func hashLookup(data *hashData, key Value) (int, bool) {
 	ensureHashIndex(data)
 	if tableKey, ok := indexableHashKey(key); ok {
+		if data.index == nil {
+			for i := range data.entries {
+				if hashPrimitiveEqual(data.entries[i].key, key) {
+					return i, true
+				}
+			}
+			return -1, false
+		}
 		mask := len(data.index) - 1
 		pos := int(tableKey.hash()) & mask
 		for {
@@ -3628,7 +3648,7 @@ func hashLookup(data *hashData, key Value) (int, bool) {
 			if index < 0 {
 				return -1, false
 			}
-			if valuesEqual(data.entries[index].key, key) {
+			if hashPrimitiveEqual(data.entries[index].key, key) {
 				return int(index), true
 			}
 			pos = (pos + 1) & mask
@@ -3819,6 +3839,14 @@ func (s *State) hashLookupKey(ctx context.Context, data *hashData, key Value) (i
 	}
 	if tableKey, ok := indexableHashKey(key); ok {
 		ensureHashIndex(data)
+		if data.index == nil {
+			for i := range data.entries {
+				if hashPrimitiveEqual(data.entries[i].key, key) {
+					return i, true, nil
+				}
+			}
+			return -1, false, nil
+		}
 		mask := len(data.index) - 1
 		position := int(tableKey.hash()) & mask
 		for {
