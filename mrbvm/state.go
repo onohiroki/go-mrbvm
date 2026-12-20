@@ -5244,14 +5244,23 @@ func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
 	if s.usesBuiltinMethod(recv, "[]", s.arrayIndexBuiltin) {
 		return s.index(ctx, recv, index)
 	}
-	return s.call(ctx, recv, "[]", []Value{index}, Nil, Nil)
+	args := s.acquireValues(1)
+	args[0] = index
+	result, err := s.call(ctx, recv, "[]", args, Nil, Nil)
+	s.releaseValues(args)
+	return result, err
 }
 
 func (s *State) setIndexOp(ctx context.Context, recv, index, value Value) (Value, error) {
 	if s.usesBuiltinMethod(recv, "[]=", s.arraySetBuiltin) {
 		return s.setIndex(ctx, recv, index, value)
 	}
-	return s.call(ctx, recv, "[]=", []Value{index, value}, Nil, Nil)
+	args := s.acquireValues(2)
+	args[0] = index
+	args[1] = value
+	result, err := s.call(ctx, recv, "[]=", args, Nil, Nil)
+	s.releaseValues(args)
+	return result, err
 }
 
 func (s *State) objectCloneMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
