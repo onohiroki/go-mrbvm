@@ -140,7 +140,7 @@ This is part of the public VM contract.
 
 ## Development checkouts
 
-The v0.3.1 release pins `github.com/onohiroki/go-mrbc` v0.3.0, so it builds
+The v0.3.4 release pins `github.com/onohiroki/go-mrbc` v0.3.4, so it builds
 without a sibling checkout. For coordinated development, a working tree may
 use a local replace:
 
@@ -173,8 +173,10 @@ package. A release sequence is:
 The v0.3.0 feature release used the same version across `go-mrbc`, `go-mrbvm`,
 `py2mrb`, and `miniPerl2mrb`. `go-mrbc` is tagged first; the dependent
 repositories then pin that release tag and drop any local `replace` directives.
-Patch releases such as `go-mrbvm` v0.3.1 bump only the repository that changed
-and keep the existing compatible `go-mrbc` pin. `go-mrbvm` records any required
+Patch releases bump only the repository that changed and keep the existing
+compatible dependency pins. The v0.3.4 release aligns all four repositories after the compiler and VM
+performance updates. go-mrbc v0.3.3 is retracted because a wasm parser trap
+could poison the shared parser; v0.3.4 discards the parser on error. `go-mrbvm` records any required
 bytecode compatibility in its release notes.
 
 ## Testing map
