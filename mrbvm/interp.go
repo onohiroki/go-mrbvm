@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/onohiroki/go-mrbc/bytecode"
 )
 
 func (s *State) executeIrep(ctx context.Context, irep *Irep, self Value) (Value, error) {
-	return s.executeFrame(ctx, irep, self, s.ObjectClass, nil, Nil, Nil, nil, "", nil, s.ObjectClass, false)
+	return s.executeFrame(ctx, irep, self, s.ObjectClass, nil, Nil, Nil, nil, "", nil, s.ObjectClass, nil, false)
 }
 
 type sendCacheEntry struct {
@@ -20,9 +21,18 @@ type sendCacheEntry struct {
 	gen    uint64
 }
 
+// vmInstruction is a compact decoded instruction used by the interpreter
+// hot loop. Keeping operands inline avoids copying a slice header on every
+// dispatch and removes a pointer indirection for each operand access.
+type vmInstruction struct {
+	Op       bytecode.Opcode
+	n        uint8
+	Operands [3]uint32
+}
+
 type irepProgram struct {
-	instructions []bytecode.Instruction
-	pcByOffset   map[int]int
+	instructions []vmInstruction
+	offsets      []int
 	lineAt       []int32
 	jumpAt       []int32
 	binaryOps    []binaryOp
@@ -77,19 +87,15 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 	if irep.Nlocals > irep.Nregs {
 		return nil, fmt.Errorf("mrbvm: irep has nlocals=%d > nregs=%d", irep.Nlocals, irep.Nregs)
 	}
-	instructions, err := bytecode.Decode(irep.Code)
+	instructions, offsets, err := decodeVMInstructions(irep.Code)
 	if err != nil {
 		return nil, err
-	}
-	pcByOffset := make(map[int]int, len(instructions))
-	for i, in := range instructions {
-		pcByOffset[in.Offset] = i
 	}
 	lineAt := make([]int32, len(instructions))
 	lineEntry := 0
 	line := int32(0)
-	for i, in := range instructions {
-		for lineEntry < len(irep.Lines) && int(irep.Lines[lineEntry].Offset) <= in.Offset {
+	for i, offset := range offsets {
+		for lineEntry < len(irep.Lines) && int(irep.Lines[lineEntry].Offset) <= offset {
 			line = int32(irep.Lines[lineEntry].Line)
 			lineEntry++
 		}
@@ -109,7 +115,7 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 	for i, in := range instructions {
 		switch in.Op {
 		case bytecode.OpJMP, bytecode.OpJMPUW, bytecode.OpJMPIF, bytecode.OpJMPNOT, bytecode.OpJMPNIL:
-			target, err := jumpTarget(in, pcByOffset)
+			target, err := jumpTargetVM(in, i, offsets, len(irep.Code))
 			if err != nil {
 				return nil, err
 			}
@@ -120,7 +126,7 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 		if handler.Begin >= handler.End || int(handler.End) > len(irep.Code) {
 			return nil, fmt.Errorf("mrbvm: catch handler %d has invalid range [%d,%d)", i, handler.Begin, handler.End)
 		}
-		if _, ok := pcByOffset[int(handler.Target)]; !ok {
+		if _, ok := instructionAtOffset(offsets, int(handler.Target)); !ok {
 			return nil, fmt.Errorf("mrbvm: catch handler %d target %d is not an instruction boundary", i, handler.Target)
 		}
 	}
@@ -156,7 +162,7 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 	}
 	program := &irepProgram{
 		instructions: instructions,
-		pcByOffset:   pcByOffset,
+		offsets:      offsets,
 		lineAt:       lineAt,
 		jumpAt:       jumpAt,
 		binaryOps:    binaryOps,
@@ -183,7 +189,7 @@ func leaveFrame(s *State, entryException Value, regs []Value, env *environment, 
 	s.callDepth--
 }
 
-func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, targetClass *Class, args []Value, kw Value, block Value, capturedEnv *environment, mid string, owner *Class, cref *Class, strict bool) (Value, error) {
+func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, targetClass *Class, args []Value, kw Value, block Value, capturedEnv *environment, mid string, owner *Class, cref *Class, program *irepProgram, strict bool) (Value, error) {
 	superStart := s.pendingSuperStart
 	s.pendingSuperStart = -1
 	superBase := s.pendingSuperBase
@@ -193,12 +199,16 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		s.callDepth--
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.SystemStackErrorClass, "stack level too deep")}
 	}
-	program, err := s.program(irep)
-	if err != nil {
-		s.callDepth--
-		return Nil, err
+	if program == nil {
+		var err error
+		program, err = s.program(irep)
+		if err != nil {
+			s.callDepth--
+			return Nil, err
+		}
 	}
 	instructions := program.instructions
+	offsets := program.offsets
 	nregs := int(irep.Nregs)
 	if nlocals := int(irep.Nlocals); nlocals > nregs {
 		nregs = nlocals
@@ -234,7 +244,6 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 	_ = frameEnv
 	keywordSlot := -1
 	_ = keywordSlot
-	pcByOffset := program.pcByOffset
 	lineAt := program.lineAt
 	jumpAt := program.jumpAt
 	binaryOps := program.binaryOps
@@ -303,109 +312,6 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 	// rescue handler. OP_EXCEPT turns it back into a register value.
 	var caught *unwindSignal
 
-	handlerAt := func(offset int) *bytecode.CatchHandler {
-		for i := len(irep.Catch) - 1; i >= 0; i-- {
-			handler := &irep.Catch[i]
-			if offset >= int(handler.Begin) && offset < int(handler.End) {
-				return handler
-			}
-		}
-		return nil
-	}
-	ensureAt := func(offset, target int) *bytecode.CatchHandler {
-		for i := len(irep.Catch) - 1; i >= 0; i-- {
-			handler := &irep.Catch[i]
-			if handler.Type != bytecode.CatchEnsure {
-				continue
-			}
-			if offset < int(handler.Begin) || offset >= int(handler.End) {
-				continue
-			}
-			if target >= 0 && target >= int(handler.Begin) && target < int(handler.End) {
-				return nil
-			}
-			return handler
-		}
-		return nil
-	}
-	// handle routes a signal through catch handlers. It returns either a new
-	// pc, a value to return from this frame, or the signal to propagate.
-	handlerExit := func(handler *bytecode.CatchHandler) int {
-		start, ok := pcByOffset[int(handler.Target)]
-		if !ok {
-			return len(instructions)
-		}
-		if handler.Type == bytecode.CatchEnsure {
-			for i := start; i < len(instructions); i++ {
-				if instructions[i].Op == bytecode.OpRAISEIF {
-					return i + 1
-				}
-			}
-			return len(instructions)
-		}
-		i := start
-		if i < len(instructions) && instructions[i].Op == bytecode.OpEXCEPT {
-			i++
-		}
-		for i < len(instructions) {
-			for i < len(instructions) && instructions[i].Op != bytecode.OpJMPIF {
-				i++
-			}
-			if i >= len(instructions) {
-				break
-			}
-			bodyStart, err := jumpTarget(instructions[i], pcByOffset)
-			if err != nil {
-				break
-			}
-			j := i + 1
-			for j < len(instructions) && instructions[j].Op != bytecode.OpJMP {
-				j++
-			}
-			if j >= len(instructions) {
-				break
-			}
-			nextClause, err := jumpTarget(instructions[j], pcByOffset)
-			if err != nil {
-				break
-			}
-			exit := -1
-			for k := bodyStart; k < nextClause && k < len(instructions); k++ {
-				if instructions[k].Op == bytecode.OpJMP {
-					if target, err := jumpTarget(instructions[k], pcByOffset); err == nil && target > exit {
-						exit = target
-					}
-				}
-			}
-			if exit >= 0 {
-				return exit
-			}
-			if nextClause >= len(instructions) {
-				break
-			}
-			i = nextClause
-		}
-		return start
-	}
-
-	pruneExceptionScopes := func(target int) {
-		for len(exceptionScopes) > 0 && target >= exceptionScopes[len(exceptionScopes)-1].exitPC {
-			scope := exceptionScopes[len(exceptionScopes)-1]
-			exceptionScopes = exceptionScopes[:len(exceptionScopes)-1]
-			s.currentException = scope.prev
-		}
-	}
-	pushExceptionScope := func(handler *bytecode.CatchHandler, target int) {
-		pruneExceptionScopes(target)
-		exceptionScopes = append(exceptionScopes, exceptionScope{prev: s.currentException, exitPC: handlerExit(handler), kind: handler.Type})
-	}
-	targetPC := func(handler *bytecode.CatchHandler) (int, error) {
-		target, ok := pcByOffset[int(handler.Target)]
-		if !ok {
-			return 0, fmt.Errorf("mrbvm: catch target %d is not an instruction boundary", handler.Target)
-		}
-		return target, nil
-	}
 	handle := func(sig *unwindSignal, offset int) (int, Value, bool, error) {
 		switch sig.kind {
 		case unwindJump:
@@ -416,42 +322,42 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			jumpOffset := -1
 			if sig.jumpTarget >= 0 && sig.jumpTarget < len(instructions) {
-				jumpOffset = instructions[sig.jumpTarget].Offset
+				jumpOffset = offsets[sig.jumpTarget]
 			}
-			if handler := ensureAt(offset, jumpOffset); handler != nil {
-				target, err := targetPC(handler)
+			if handler := catchEnsureAt(irep, offset, jumpOffset); handler != nil {
+				target, err := catchTargetPC(offsets, handler)
 				if err != nil {
 					return 0, Nil, false, err
 				}
-				pushExceptionScope(handler, target)
+				exceptionScopes = pushExceptionScope(s, exceptionScopes, handler, target, instructions, offsets, len(irep.Code))
 				caught = sig
 				return target, Nil, false, nil
 			}
 			return sig.jumpTarget, Nil, false, nil
 		case unwindException:
-			if pc, ok := pcByOffset[offset]; ok {
+			if pc, ok := instructionAtOffset(offsets, offset); ok {
 				if line := lineAt[pc]; line != 0 {
 					s.frames[len(s.frames)-1].line = int(line)
 				}
 			}
 			s.ensureBacktrace(sig.value)
-			if handler := handlerAt(offset); handler != nil {
-				target, err := targetPC(handler)
+			if handler := catchHandlerAt(irep, offset); handler != nil {
+				target, err := catchTargetPC(offsets, handler)
 				if err != nil {
 					return 0, Nil, false, err
 				}
-				pushExceptionScope(handler, target)
+				exceptionScopes = pushExceptionScope(s, exceptionScopes, handler, target, instructions, offsets, len(irep.Code))
 				caught = sig
 				return target, Nil, false, nil
 			}
 			return 0, Nil, false, sig
 		case unwindReturn:
-			if handler := ensureAt(offset, -1); handler != nil {
-				target, err := targetPC(handler)
+			if handler := catchEnsureAt(irep, offset, -1); handler != nil {
+				target, err := catchTargetPC(offsets, handler)
 				if err != nil {
 					return 0, Nil, false, err
 				}
-				pushExceptionScope(handler, target)
+				exceptionScopes = pushExceptionScope(s, exceptionScopes, handler, target, instructions, offsets, len(irep.Code))
 				caught = sig
 				return target, Nil, false, nil
 			}
@@ -460,12 +366,12 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			return 0, Nil, false, sig
 		case unwindBreak:
-			if handler := ensureAt(offset, -1); handler != nil {
-				target, err := targetPC(handler)
+			if handler := catchEnsureAt(irep, offset, -1); handler != nil {
+				target, err := catchTargetPC(offsets, handler)
 				if err != nil {
 					return 0, Nil, false, err
 				}
-				pushExceptionScope(handler, target)
+				exceptionScopes = pushExceptionScope(s, exceptionScopes, handler, target, instructions, offsets, len(irep.Code))
 				caught = sig
 				return target, Nil, false, nil
 			}
@@ -504,7 +410,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				s.currentException = scope.prev
 			}
 		}
-		in := ins[pc]
+		in := &ins[pc]
 		switch in.Op {
 		case bytecode.OpNOP:
 			// no-op
@@ -659,7 +565,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				s.methodGeneration++
 			} else {
 				sig := &unwindSignal{kind: unwindException, value: s.newNameError(b, s.classValue(targetClass))}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -674,7 +580,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if _, ok := targetClass.methods[name]; !ok {
 				if _, ok := targetClass.lookup(name); !ok {
 					sig := &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+name+"'")}
-					np, rv, done, fatal := dispatch(sig, in.Offset)
+					np, rv, done, fatal := dispatch(sig, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -712,7 +618,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					break
 				}
 				sig := &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't define singleton")}
-				np, rv, done, fatal := dispatch(sig, in.Offset)
+				np, rv, done, fatal := dispatch(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -749,7 +655,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				return Nil, fmt.Errorf("mrbvm: TDEF child irep %d out of range", childIndex)
 			}
 			if err := s.ensureMutable(s.classValue(targetClass)); err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -775,7 +681,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				targetClass.ensureBodyMethods()[name] = true
 			}
 			if err := s.notifyMethodDefinition(ctx, targetClass, name); err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -835,7 +741,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if right.Kind() == KindObject {
 				converted, err := s.call(ctx, right, "to_s", nil, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -869,7 +775,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				class := s.classOf(regs[in.Operands[0]])
 				if class != s.MatchDataClass && !s.classIsSubclass(class, s.MatchDataClass) {
 					sig := &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "wrong argument type "+class.name+" (expected MatchData)")}
-					np, rv, done, fatal := dispatch(sig, in.Offset)
+					np, rv, done, fatal := dispatch(sig, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -892,7 +798,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if self.obj != nil {
 				if _, isRange := self.obj.data.(*rangeData); isRange {
 					sig := &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "can't modify frozen Range")}
-					np, rv, done, fatal := dispatch(sig, in.Offset)
+					np, rv, done, fatal := dispatch(sig, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -903,7 +809,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					continue
 				}
 				if err := s.ensureMutable(self); err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -932,7 +838,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				varClass = targetClass
 			}
 			if err := s.setClassVar(classVarTarget(varClass), irep.Syms[in.Operands[1]], regs[in.Operands[0]]); err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -961,7 +867,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 						continue
 					}
 					if err := s.resolveAutoload(ctx, owner, name, path); err != nil {
-						np, rv, done, fatal := dispatch(err, in.Offset)
+						np, rv, done, fatal := dispatch(err, offsets[pc])
 						if fatal != nil {
 							return Nil, fatal
 						}
@@ -996,7 +902,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				if hook, ok := cref.lookupClassMethod("const_missing"); ok {
 					missing, err := s.invoke(ctx, hook, s.classValue(cref), []Value{SymbolValue(name)}, Nil, Nil)
 					if err != nil {
-						np, rv, done, fatal := dispatch(err, in.Offset)
+						np, rv, done, fatal := dispatch(err, offsets[pc])
 						if fatal != nil {
 							return Nil, fatal
 						}
@@ -1009,7 +915,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					regs[in.Operands[0]] = missing
 				} else {
 					sig := &unwindSignal{kind: unwindException, value: s.newConstError(name, s.classValue(cref))}
-					np, rv, done, fatal := handle(sig, in.Offset)
+					np, rv, done, fatal := handle(sig, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1021,7 +927,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 			} else {
 				sig := &unwindSignal{kind: unwindException, value: s.newConstError(name, s.classValue(s.ObjectClass))}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1064,7 +970,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				if hook, found := class.lookupClassMethod("const_missing"); found {
 					missing, err := s.invoke(ctx, hook, s.classValue(class), []Value{SymbolValue(name)}, Nil, Nil)
 					if err != nil {
-						np, rv, done, fatal := dispatch(err, in.Offset)
+						np, rv, done, fatal := dispatch(err, offsets[pc])
 						if fatal != nil {
 							return Nil, fatal
 						}
@@ -1078,7 +984,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					continue
 				}
 				sig := &unwindSignal{kind: unwindException, value: s.newPrivateConstError(name, s.classValue(owner))}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1097,7 +1003,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 						continue
 					}
 					if err := s.resolveAutoload(ctx, owner, name, path); err != nil {
-						np, rv, done, fatal := dispatch(err, in.Offset)
+						np, rv, done, fatal := dispatch(err, offsets[pc])
 						if fatal != nil {
 							return Nil, fatal
 						}
@@ -1117,7 +1023,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					continue
 				}
 				sig := &unwindSignal{kind: unwindException, value: s.newConstError(name, s.classValue(class))}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1160,7 +1066,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			outerWasNil := regs[a].IsNil()
 			value, err := s.classOp(ctx, outer, super, irep.Syms[in.Operands[1]], in.Op == bytecode.OpCLASS)
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1194,7 +1100,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			class.visibilityEscaped = false
 			savedBodyMethods := class.bodyMethods
 			class.bodyMethods = make(map[string]bool)
-			result, err := s.executeFrame(ctx, irep.Reps[childIndex], regs[a], class, nil, Nil, Nil, nil, "", class, class, false)
+			result, err := s.executeFrame(ctx, irep.Reps[childIndex], regs[a], class, nil, Nil, Nil, nil, "", class, class, nil, false)
 			finalVisibility := class.defaultVisibility
 			for name := range class.bodyMethods {
 				if m, ok := class.methods[name]; ok {
@@ -1209,7 +1115,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				class.defaultVisibility = savedVisibility
 			}
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1234,7 +1140,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					m.cref = cref
 				}
 				if err := s.notifySingletonMethodAdded(ctx, regs[a], name); err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1263,7 +1169,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					m.cref = cref
 				}
 				if err := s.notifySingletonMethodAdded(ctx, regs[a], name); err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1318,12 +1224,18 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if childIndex < 0 || childIndex >= len(irep.Reps) {
 				return Nil, fmt.Errorf("mrbvm: block irep %d out of range", childIndex)
 			}
-			visibility := ""
+			visibility := blockVisibilityInherit
 			if targetClass != nil {
-				visibility = targetClass.defaultVisibility
+				visibility = blockVisibilityOf(targetClass.defaultVisibility)
+			}
+			blockIrep := irep.Reps[childIndex]
+			blockProgram, err := s.program(blockIrep)
+			if err != nil {
+				return Nil, err
 			}
 			regs[a] = BlockValue(blockData{
-				irep:        irep.Reps[childIndex],
+				irep:        blockIrep,
+				program:     blockProgram,
 				env:         frameEnv,
 				self:        self,
 				targetClass: targetClass,
@@ -1372,7 +1284,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					copySig.target = frameEnv
 					err = &copySig
 				}
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1386,7 +1298,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		case bytecode.OpMATCHERR:
 			if !regs[in.Operands[0]].IsTruthy() {
 				sig := &unwindSignal{kind: unwindException, value: newException(s.NoMatchingPatternErrorClass, "pattern not matched")}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1437,7 +1349,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					pop = false
 					for j := pc + 1; j < len(instructions); j++ {
 						if instructions[j].Op == bytecode.OpJMP {
-							if target, err := jumpTarget(instructions[j], pcByOffset); err == nil && target == scope.exitPC {
+							if target, err := jumpTargetVM(instructions[j], j, offsets, len(irep.Code)); err == nil && target == scope.exitPC {
 								pop = true
 							}
 							break
@@ -1449,7 +1361,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					s.currentException = scope.prev
 				}
 			}
-			np, rv, done, fatal := handle(sig, in.Offset)
+			np, rv, done, fatal := handle(sig, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -1464,7 +1376,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if strict {
 				sig = &unwindSignal{kind: unwindReturn, value: value, target: frameEnv}
 			}
-			np, rv, done, fatal := handle(sig, in.Offset)
+			np, rv, done, fatal := handle(sig, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -1482,7 +1394,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			if target == nil {
 				sig := &unwindSignal{kind: unwindException, value: newException(s.LocalJumpErrorClass, "unexpected return")}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1492,7 +1404,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				pc = np - 1
 				continue
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: value, target: target}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: value, target: target}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -1508,7 +1420,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			args, kw, block, err := s.sendArguments(ctx, irep, regs, int(in.Operands[0]), in.Operands[2], true)
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1533,24 +1445,32 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 						m = found
 					}
 					if m != nil {
-						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
-							if fatal != nil {
-								return Nil, fatal
+						if s.methodVisibilityCouldFail(m, recv, self) {
+							if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+								np, rv, done, fatal := dispatch(err, offsets[pc])
+								if fatal != nil {
+									return Nil, fatal
+								}
+								if done {
+									return rv, nil
+								}
+								pc = np - 1
+								continue
 							}
-							if done {
-								return rv, nil
-							}
-							pc = np - 1
-							continue
 						}
 						if line := lineAt[pc]; line != 0 {
 							s.frames[len(s.frames)-1].line = int(line)
 						}
-						result, err := s.invoke(ctx, m, recv, args, kw, block)
+						var result Value
+						var err error
+						if m.native != nil {
+							result, err = m.native(ctx, recv, args, kw, block)
+						} else {
+							result, err = s.invokeIrep(ctx, m, recv, args, kw, block)
+						}
 						s.releaseValues(args)
 						if err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
+							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
 							}
@@ -1568,7 +1488,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, name); err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1585,7 +1505,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			result, err := s.call(ctx, recv, name, args, kw, block)
 			s.releaseValues(args)
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1659,7 +1579,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			argInfo := in.Operands[1]
 			if owner == nil {
 				sig := &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "super called outside of method")}
-				np, rv, done, fatal := handle(sig, in.Offset)
+				np, rv, done, fatal := handle(sig, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1715,7 +1635,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					if sig == nil {
 						return Nil, missingErr
 					}
-					np, rv, done, fatal := handle(sig, in.Offset)
+					np, rv, done, fatal := handle(sig, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1734,7 +1654,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					data.args = ArrayValue(append([]Value(nil), args...))
 				}
 				missingErr := &unwindSignal{kind: unwindException, value: superException}
-				np, rv, done, fatal := handle(missingErr, in.Offset)
+				np, rv, done, fatal := handle(missingErr, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1763,7 +1683,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				var err error
 				args, kw, block, err = s.sendArguments(ctx, irep, regs, a, argInfo, true)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1783,12 +1703,18 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if superBase != nil {
 				s.pendingSuperBase = superBase
 			}
-			result, err := s.invoke(ctx, m, self, args, kw, block)
+			var result Value
+			var err error
+			if m.native != nil {
+				result, err = m.native(ctx, self, args, kw, block)
+			} else {
+				result, err = s.invokeIrep(ctx, m, self, args, kw, block)
+			}
 			s.pendingSuperStart = -1
 			s.pendingSuperBase = nil
 			s.releaseValues(args)
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1831,23 +1757,31 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 						m = found
 					}
 					if m != nil {
-						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
-							if fatal != nil {
-								return Nil, fatal
+						if s.methodVisibilityCouldFail(m, recv, self) {
+							if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+								np, rv, done, fatal := dispatch(err, offsets[pc])
+								if fatal != nil {
+									return Nil, fatal
+								}
+								if done {
+									return rv, nil
+								}
+								pc = np - 1
+								continue
 							}
-							if done {
-								return rv, nil
-							}
-							pc = np - 1
-							continue
 						}
 						if line := lineAt[pc]; line != 0 {
 							s.frames[len(s.frames)-1].line = int(line)
 						}
-						result, err := s.invoke(ctx, m, recv, nil, Nil, Nil)
+						var result Value
+						var err error
+						if m.native != nil {
+							result, err = m.native(ctx, recv, nil, Nil, Nil)
+						} else {
+							result, err = s.invokeIrep(ctx, m, recv, nil, Nil, Nil)
+						}
 						if err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
+							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
 							}
@@ -1864,7 +1798,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, irep.Syms[in.Operands[1]]); err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1880,7 +1814,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			result, err := s.call(ctx, recv, irep.Syms[in.Operands[1]], nil, Nil, Nil)
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -1926,7 +1860,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				if op == binShl && recv.Kind() == KindObject && recv.obj != nil && !recv.obj.frozen {
 					if data, ok := recv.obj.data.(*arrayData); ok {
 						if err := s.appendArrayValue(data, right); err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
+							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
 							}
@@ -1955,7 +1889,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			default:
 				args, kw, block, err = s.sendArguments(ctx, irep, regs, a, in.Operands[2], false)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -1981,24 +1915,32 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 						m = found
 					}
 					if m != nil {
-						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
-							if fatal != nil {
-								return Nil, fatal
+						if s.methodVisibilityCouldFail(m, recv, self) {
+							if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+								np, rv, done, fatal := dispatch(err, offsets[pc])
+								if fatal != nil {
+									return Nil, fatal
+								}
+								if done {
+									return rv, nil
+								}
+								pc = np - 1
+								continue
 							}
-							if done {
-								return rv, nil
-							}
-							pc = np - 1
-							continue
 						}
 						if line := lineAt[pc]; line != 0 {
 							s.frames[len(s.frames)-1].line = int(line)
 						}
-						result, err := s.invoke(ctx, m, recv, args, kw, block)
+						var result Value
+						var err error
+						if m.native != nil {
+							result, err = m.native(ctx, recv, args, kw, block)
+						} else {
+							result, err = s.invokeIrep(ctx, m, recv, args, kw, block)
+						}
 						s.releaseValues(args)
 						if err != nil {
-							np, rv, done, fatal := dispatch(err, in.Offset)
+							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
 							}
@@ -2016,7 +1958,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, name); err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2033,7 +1975,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			result, err := s.call(ctx, recv, name, args, kw, block)
 			s.releaseValues(args)
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -2056,7 +1998,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if target < 0 {
 				return Nil, fmt.Errorf("mrbvm: %s has an invalid jump target", in.Op)
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindJump, jumpTarget: target}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindJump, jumpTarget: target}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -2099,7 +2041,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if s.bopRedefined {
 				result, err := s.call(ctx, regs[a], bytecodeArithName(in.Op), []Value{regs[a+1]}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2136,7 +2078,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if needDispatch {
 				result, err := s.call(ctx, left, bytecodeArithName(in.Op), []Value{right}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2193,7 +2135,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if !ok {
 				result, err := s.call(ctx, left, bytecodeArithName(in.Op), []Value{regs[in.Operands[0]+1]}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2215,7 +2157,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if s.bopRedefined {
 				result, err := s.call(ctx, regs[a], name, []Value{IntValue(int64(in.Operands[1]))}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2247,7 +2189,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if !ok {
 				result, err := s.call(ctx, left, name, []Value{IntValue(int64(in.Operands[1]))}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2269,7 +2211,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if s.bopRedefined {
 				result, err := s.call(ctx, regs[a], name, []Value{IntValue(int64(in.Operands[2]))}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2301,7 +2243,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if !ok {
 				result, err := s.call(ctx, left, name, []Value{IntValue(int64(in.Operands[2]))}, Nil, Nil)
 				if err != nil {
-					np, rv, done, fatal := dispatch(err, in.Offset)
+					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
 					}
@@ -2331,7 +2273,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		case bytecode.OpRANGE_INC, bytecode.OpRANGE_EXC:
 			a := int(in.Operands[0])
 			if err := s.validateRangeBound(regs[a], regs[a+1]); err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -2354,7 +2296,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			a := int(in.Operands[0])
 			value, err := s.indexOp(ctx, regs[a], regs[a+1])
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -2399,7 +2341,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				if _, ok := s.classOf(srcValue).lookup("to_a"); ok {
 					converted, err := s.call(ctx, srcValue, "to_a", nil, Nil, Nil)
 					if err != nil {
-						np, rv, done, fatal := dispatch(err, in.Offset)
+						np, rv, done, fatal := dispatch(err, offsets[pc])
 						if fatal != nil {
 							return Nil, fatal
 						}
@@ -2534,7 +2476,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		case bytecode.OpSETIDX:
 			a := int(in.Operands[0])
 			if _, err := s.setIndexOp(ctx, regs[a], regs[a+1], regs[a+2]); err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -2550,7 +2492,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			b := int(in.Operands[1])
 			value, err := s.indexOp(ctx, regs[b], IntValue(0))
 			if err != nil {
-				np, rv, done, fatal := dispatch(err, in.Offset)
+				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
 				}
@@ -2563,10 +2505,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			regs[a] = value
 
 		case bytecode.OpRETURN:
-			if ensureAt(in.Offset, -1) == nil {
+			if len(irep.Catch) == 0 || catchEnsureAt(irep, offsets[pc], -1) == nil {
 				return regs[in.Operands[0]], nil
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: regs[in.Operands[0]], target: frameEnv}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: regs[in.Operands[0]], target: frameEnv}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -2575,10 +2517,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			pc = np - 1
 		case bytecode.OpRETNIL:
-			if ensureAt(in.Offset, -1) == nil {
+			if len(irep.Catch) == 0 || catchEnsureAt(irep, offsets[pc], -1) == nil {
 				return Nil, nil
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: Nil, target: frameEnv}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: Nil, target: frameEnv}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -2587,10 +2529,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			pc = np - 1
 		case bytecode.OpRETSELF:
-			if ensureAt(in.Offset, -1) == nil {
+			if len(irep.Catch) == 0 || catchEnsureAt(irep, offsets[pc], -1) == nil {
 				return self, nil
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: self, target: frameEnv}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: self, target: frameEnv}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -2599,10 +2541,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			pc = np - 1
 		case bytecode.OpRETTRUE:
-			if ensureAt(in.Offset, -1) == nil {
+			if len(irep.Catch) == 0 || catchEnsureAt(irep, offsets[pc], -1) == nil {
 				return True, nil
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: True, target: frameEnv}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: True, target: frameEnv}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -2611,10 +2553,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			pc = np - 1
 		case bytecode.OpRETFALSE:
-			if ensureAt(in.Offset, -1) == nil {
+			if len(irep.Catch) == 0 || catchEnsureAt(irep, offsets[pc], -1) == nil {
 				return False, nil
 			}
-			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: False, target: frameEnv}, in.Offset)
+			np, rv, done, fatal := handle(&unwindSignal{kind: unwindReturn, value: False, target: frameEnv}, offsets[pc])
 			if fatal != nil {
 				return Nil, fatal
 			}
@@ -3170,6 +3112,17 @@ func (s *State) call(ctx context.Context, recv Value, name string, args []Value,
 }
 
 func (s *State) invoke(ctx context.Context, m *method, recv Value, args []Value, kw Value, block Value) (Value, error) {
+	// Callers may pass a pooled buffer that is reused once the call returns.
+	// Native methods must copy the slice if they retain it; see kernelP and
+	// DefineFunction. Checking native first keeps the common send path small
+	// enough to inline into the interpreter loop.
+	if m.native != nil {
+		return m.native(ctx, recv, args, kw, block)
+	}
+	return s.invokeIrep(ctx, m, recv, args, kw, block)
+}
+
+func (s *State) invokeIrep(ctx context.Context, m *method, recv Value, args []Value, kw Value, block Value) (Value, error) {
 	if m.body != nil {
 		copyData := *m.body
 		frameName := m.name
@@ -3177,13 +3130,7 @@ func (s *State) invoke(ctx context.Context, m *method, recv Value, args []Value,
 			frameName = m.originalName
 		}
 		copyData.mid = frameName
-		return s.executeFrame(ctx, copyData.irep, recv, copyData.targetClass, args, kw, block, copyData.env, frameName, m.owner, copyData.cref, copyData.strict)
-	}
-	if m.native != nil {
-		// Callers may pass a pooled buffer that is reused once the call
-		// returns. Native methods must copy the slice if they retain it; see
-		// kernelP and DefineFunction.
-		return m.native(ctx, recv, args, kw, block)
+		return s.executeFrame(ctx, copyData.irep, recv, copyData.targetClass, args, kw, block, copyData.env, frameName, m.owner, copyData.cref, copyData.program, copyData.strict)
 	}
 	methodCref := m.cref
 	if methodCref == nil {
@@ -3193,7 +3140,7 @@ func (s *State) invoke(ctx context.Context, m *method, recv Value, args []Value,
 	if m.originalName != "" {
 		frameName = m.originalName
 	}
-	return s.executeFrame(ctx, m.irep, recv, m.owner, args, kw, block, nil, frameName, m.owner, methodCref, true)
+	return s.executeFrame(ctx, m.irep, recv, m.owner, args, kw, block, nil, frameName, m.owner, methodCref, nil, true)
 }
 
 type binaryOp uint8
@@ -3920,7 +3867,7 @@ func valuesEqualSeen(left, right Value, seen map[objectPair]bool) bool {
 	}
 }
 
-func constAssignedSoon(instructions []bytecode.Instruction, pc int, symbol uint32) bool {
+func constAssignedSoon(instructions []vmInstruction, pc int, symbol uint32) bool {
 	limit := pc + 8
 	if limit > len(instructions) {
 		limit = len(instructions)
@@ -3933,7 +3880,7 @@ func constAssignedSoon(instructions []bytecode.Instruction, pc int, symbol uint3
 	return false
 }
 
-func definedNext(instructions []bytecode.Instruction, pc int, syms []string) bool {
+func definedNext(instructions []vmInstruction, pc int, syms []string) bool {
 	if pc+1 >= len(instructions) {
 		return false
 	}
@@ -3946,7 +3893,7 @@ func definedNext(instructions []bytecode.Instruction, pc int, syms []string) boo
 	return false
 }
 
-func definedCallAfter(instructions []bytecode.Instruction, pc, dest int, syms []string) bool {
+func definedCallAfter(instructions []vmInstruction, pc, dest int, syms []string) bool {
 	reg := dest
 	for i := pc + 1; i < len(instructions) && i <= pc+4; i++ {
 		in := instructions[i]
@@ -3957,7 +3904,7 @@ func definedCallAfter(instructions []bytecode.Instruction, pc, dest int, syms []
 			}
 			reg = int(in.Operands[0])
 		case bytecode.OpSEND, bytecode.OpSSEND:
-			if len(in.Operands) < 3 || in.Operands[2] != 1 {
+			if in.n < 3 || in.Operands[2] != 1 {
 				return false
 			}
 			if syms[in.Operands[1]] != "defined?" {
@@ -3979,17 +3926,137 @@ func (s *State) methodDefinedFor(recv Value, name string) bool {
 	return false
 }
 
-func jumpTarget(in bytecode.Instruction, pcByOffset map[int]int) (int, error) {
+func catchHandlerAt(irep *Irep, offset int) *bytecode.CatchHandler {
+	for i := len(irep.Catch) - 1; i >= 0; i-- {
+		handler := &irep.Catch[i]
+		if offset >= int(handler.Begin) && offset < int(handler.End) {
+			return handler
+		}
+	}
+	return nil
+}
+
+func catchEnsureAt(irep *Irep, offset, target int) *bytecode.CatchHandler {
+	for i := len(irep.Catch) - 1; i >= 0; i-- {
+		handler := &irep.Catch[i]
+		if handler.Type != bytecode.CatchEnsure {
+			continue
+		}
+		if offset < int(handler.Begin) || offset >= int(handler.End) {
+			continue
+		}
+		if target >= 0 && target >= int(handler.Begin) && target < int(handler.End) {
+			return nil
+		}
+		return handler
+	}
+	return nil
+}
+
+// catchHandlerExit returns the pc where an ensure or rescue handler begins.
+// It runs only while installing an exception scope, so it stays outside
+// executeFrame to avoid constructing closures on every call.
+func catchHandlerExit(handler *bytecode.CatchHandler, instructions []vmInstruction, offsets []int, codeLen int) int {
+	start, ok := instructionAtOffset(offsets, int(handler.Target))
+	if !ok {
+		return len(instructions)
+	}
+	if handler.Type == bytecode.CatchEnsure {
+		for i := start; i < len(instructions); i++ {
+			if instructions[i].Op == bytecode.OpRAISEIF {
+				return i + 1
+			}
+		}
+		return len(instructions)
+	}
+	i := start
+	if i < len(instructions) && instructions[i].Op == bytecode.OpEXCEPT {
+		i++
+	}
+	for i < len(instructions) {
+		for i < len(instructions) && instructions[i].Op != bytecode.OpJMPIF {
+			i++
+		}
+		if i >= len(instructions) {
+			break
+		}
+		bodyStart, err := jumpTargetVM(instructions[i], i, offsets, codeLen)
+		if err != nil {
+			break
+		}
+		j := i + 1
+		for j < len(instructions) && instructions[j].Op != bytecode.OpJMP {
+			j++
+		}
+		if j >= len(instructions) {
+			break
+		}
+		nextClause, err := jumpTargetVM(instructions[j], j, offsets, codeLen)
+		if err != nil {
+			break
+		}
+		exit := -1
+		for k := bodyStart; k < nextClause && k < len(instructions); k++ {
+			if instructions[k].Op == bytecode.OpJMP {
+				if target, err := jumpTargetVM(instructions[k], k, offsets, codeLen); err == nil && target > exit {
+					exit = target
+				}
+			}
+		}
+		if exit >= 0 {
+			return exit
+		}
+		if nextClause >= len(instructions) {
+			break
+		}
+		i = nextClause
+	}
+	return start
+}
+
+func catchTargetPC(offsets []int, handler *bytecode.CatchHandler) (int, error) {
+	target, ok := instructionAtOffset(offsets, int(handler.Target))
+	if !ok {
+		return 0, fmt.Errorf("mrbvm: catch target %d is not an instruction boundary", handler.Target)
+	}
+	return target, nil
+}
+
+func pushExceptionScope(s *State, scopes []exceptionScope, handler *bytecode.CatchHandler, target int, instructions []vmInstruction, offsets []int, codeLen int) []exceptionScope {
+	for len(scopes) > 0 && target >= scopes[len(scopes)-1].exitPC {
+		scope := scopes[len(scopes)-1]
+		scopes = scopes[:len(scopes)-1]
+		s.currentException = scope.prev
+	}
+	return append(scopes, exceptionScope{prev: s.currentException, exitPC: catchHandlerExit(handler, instructions, offsets, codeLen), kind: handler.Type})
+}
+
+// instructionAtOffset maps a byte-code offset to its instruction index.
+// offsets is sorted, so cold-path lookups during handler setup and exception
+// dispatch binary-search it instead of retaining a map per irep.
+func instructionAtOffset(offsets []int, offset int) (int, bool) {
+	i, found := slices.BinarySearch(offsets, offset)
+	if !found {
+		return 0, false
+	}
+	return i, true
+}
+
+func jumpTargetVM(in vmInstruction, pc int, offsets []int, codeLen int) (int, error) {
 	index := 0
 	if in.Op != bytecode.OpJMP && in.Op != bytecode.OpJMPUW {
 		index = 1
 	}
-	if index >= len(in.Operands) {
+	if index >= int(in.n) {
 		return 0, fmt.Errorf("mrbvm: %s has no jump operand", in.Op)
 	}
-	offset := int(int16(uint16(in.Operands[index])))
-	targetOffset := in.Offset + in.Size + offset
-	target, ok := pcByOffset[targetOffset]
+	delta := int(int16(uint16(in.Operands[index])))
+	next := codeLen
+	if pc+1 < len(offsets) {
+		next = offsets[pc+1]
+	}
+	targetOffset := next + delta
+	target, ok := instructionAtOffset(offsets, targetOffset)
 	if !ok {
 		return 0, fmt.Errorf("mrbvm: jump target %d is not an instruction boundary", targetOffset)
 	}

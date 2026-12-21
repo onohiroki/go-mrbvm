@@ -285,7 +285,7 @@ func (s *State) evalString(ctx context.Context, source, filename string, line in
 	}
 	forward := &evalForward{args: append([]Value(nil), scope.args...), kw: scope.kw, block: block}
 	s.pendingEvalForward = forward
-	result, runErr := s.executeFrame(ctx, irep, scope.self, scope.targetClass, nil, Nil, block, scope.env, scope.method, scope.owner, scope.cref, false)
+	result, runErr := s.executeFrame(ctx, irep, scope.self, scope.targetClass, nil, Nil, block, scope.env, scope.method, scope.owner, scope.cref, nil, false)
 	s.pendingEvalForward = nil
 	if scope.recordFrames && scope.env != nil && forward.frameEnv != nil {
 		forward.frameEnv.pinned = true
@@ -591,7 +591,7 @@ func (s *State) loadFile(ctx context.Context, path string, wrapped, required boo
 		if err != nil {
 			return Nil, err
 		}
-		_, err = s.executeFrame(ctx, irep, scope.self, scope.targetClass, nil, Nil, Nil, nil, "<top (required)>", scope.owner, scope.cref, false)
+		_, err = s.executeFrame(ctx, irep, scope.self, scope.targetClass, nil, Nil, Nil, nil, "<top (required)>", scope.owner, scope.cref, nil, false)
 		if err != nil {
 			return Nil, err
 		}
@@ -714,7 +714,7 @@ func (s *State) procBindingMethod(ctx context.Context, self Value, args []Value,
 		for env := data.env; env != nil; env = env.parent {
 			env.pinned = true
 		}
-		visibility := data.visibility
+		visibility := data.visibility.String()
 		if visibility == "" && data.targetClass != nil {
 			visibility = data.targetClass.defaultVisibility
 		}

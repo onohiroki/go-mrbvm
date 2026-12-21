@@ -207,6 +207,7 @@ type State struct {
 	frames             []callFrame
 	callDepth          int
 	programs           map[*Irep]*irepProgram
+	methodChunks       [][]method
 	stringPlusBuiltin  *method
 	objectEqBuiltin    *method
 	regFree            [][]Value
@@ -269,8 +270,39 @@ type State struct {
 	finalizing    bool
 }
 
-// New creates a VM state with the minimal core needed to execute VM-0
-// bytecode.
+// methodChunkSize is the number of methods stored per arena chunk. Core
+// classes define roughly 1600 methods, and fixed-size chunks keep pointers to
+// methods stable without growing one slice repeatedly.
+const methodChunkSize = 64
+
+// allocNativeMethod stores a native method in a chunked arena owned by the
+// state. Methods live for the whole state lifetime, so batching them avoids
+// one allocation per core method during New.
+func (s *State) allocNativeMethod(owner *Class, name string, fn NativeFunc) *method {
+	m := method{owner: owner, name: name, native: fn}
+	return s.appendArenaMethod(m)
+}
+
+func (s *State) allocIrepMethod(owner *Class, name string, irep *Irep) *method {
+	m := method{owner: owner, name: name, irep: irep}
+	return s.appendArenaMethod(m)
+}
+
+func (s *State) appendArenaMethod(m method) *method {
+	if chunks := s.methodChunks; len(chunks) > 0 {
+		last := chunks[len(chunks)-1]
+		if len(last) < cap(last) {
+			n := len(last)
+			chunks[len(chunks)-1] = append(last, m)
+			return &chunks[len(chunks)-1][n]
+		}
+	}
+	block := make([]method, 1, methodChunkSize)
+	block[0] = m
+	s.methodChunks = append(s.methodChunks, block)
+	return &block[0]
+}
+
 func (s *State) ensureConstants() map[string]Value {
 	if s.constants == nil {
 		s.constants = make(map[string]Value)
@@ -278,6 +310,8 @@ func (s *State) ensureConstants() map[string]Value {
 	return s.constants
 }
 
+// New creates a VM state with the minimal core needed to execute VM-0
+// bytecode.
 func New(opts Options) *State {
 	stdin := opts.Stdin
 	if stdin == nil {
@@ -445,6 +479,54 @@ func New(opts Options) *State {
 		s.ProcessModule, s.ProcessStatusClass,
 	} {
 		s.ensureClassObject(class)
+	}
+	// Pre-size method/constant tables for the core classes that install many
+	// methods during state setup. Growing these maps step by step accounts
+	// for a large share of New's allocations.
+	type reserveEntry struct {
+		class        *Class
+		methods      int
+		classMethods int
+		constants    int
+	}
+	for _, entry := range []reserveEntry{
+		{s.StringClass, 136, 0, 0},
+		{s.ArrayClass, 134, 1, 0},
+		{s.HashClass, 116, 1, 0},
+		{s.SetClass, 104, 1, 0},
+		{s.ObjectClass, 84, 4, 80},
+		{s.ModuleClass, 72, 1, 0},
+		{s.StructClass, 72, 2, 0},
+		{s.RangeClass, 66, 0, 0},
+		{s.EnumeratorClass, 65, 2, 4},
+		{s.IntegerClass, 62, 2, 0},
+		{s.EnumerableClass, 55, 0, 0},
+		{s.TimeClass, 51, 6, 0},
+		{s.ClassClass, 47, 0, 0},
+		{s.FloatClass, 38, 0, 2},
+		{s.RationalClass, 31, 1, 0},
+		{s.ComplexClass, 28, 3, 0},
+		{s.MatchDataClass, 26, 0, 0},
+		{s.MethodClass, 23, 1, 0},
+		{s.SymbolClass, 23, 0, 0},
+		{s.ProcClass, 19, 2, 0},
+		{s.RegexpClass, 19, 5, 7},
+		{s.UnboundMethodClass, 17, 1, 0},
+		{s.DataClass, 16, 1, 0},
+		{s.KernelClass, 12, 27, 0},
+		{s.MathClass, 0, 27, 3},
+		{s.ObjectSpaceModule, 0, 7, 2},
+		{s.GCClass, 0, 12, 0},
+	} {
+		if entry.class.methods == nil && entry.methods > 0 {
+			entry.class.methods = make(map[string]*method, entry.methods)
+		}
+		if entry.class.classMethods == nil && entry.classMethods > 0 {
+			entry.class.classMethods = make(map[string]*method, entry.classMethods)
+		}
+		if entry.class.constants == nil && entry.constants > 0 {
+			entry.class.constants = make(map[string]Value, entry.constants)
+		}
 	}
 
 	s.BasicObjectClass.define("__id__", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -1398,7 +1480,7 @@ func New(opts Options) *State {
 		s.fiberScheduler()
 	}()
 	if opts.LoadMrblib {
-		irep, err := s.LoadBytecode(mrblibBytecode)
+		irep, err := mrblibIrep()
 		if err == nil {
 			_, err = s.Execute(context.Background(), irep)
 		}
@@ -1411,16 +1493,15 @@ func New(opts Options) *State {
 		s.initErr = err
 	}
 	if s.initErr == nil {
-		for _, bc := range [][]byte{enumChainBytecode, enumLazyBytecode, numericExtBytecode} {
-			irep, err := s.LoadBytecode(bc)
-			if err == nil {
-				_, err = s.Execute(context.Background(), irep)
-			}
-			if err != nil {
-				s.initErr = err
-				break
+		ireps, err := extensionIreps()
+		if err == nil {
+			for _, irep := range ireps {
+				if _, err = s.Execute(context.Background(), irep); err != nil {
+					break
+				}
 			}
 		}
+		s.initErr = err
 	}
 	if s.initErr == nil {
 		s.installEnumChainCompat()
@@ -3496,7 +3577,7 @@ func (s *State) Execute(ctx context.Context, irep *Irep) (result Value, err erro
 	}
 	defer s.recoverPanic(&result, &err)
 	s.resetLimits()
-	result, err = s.executeFrame(ctx, irep, s.TopSelf, s.ObjectClass, nil, Nil, Nil, nil, "", nil, s.ObjectClass, false)
+	result, err = s.executeFrame(ctx, irep, s.TopSelf, s.ObjectClass, nil, Nil, Nil, nil, "", nil, s.ObjectClass, nil, false)
 	if err == nil && s.outputBudget != nil && s.outputBudget.exceeded {
 		err = errOutputLimit
 	}
@@ -3605,8 +3686,10 @@ func addHashIndex(data *hashData, index int) {
 		data.indexBuilt = len(data.entries)
 		return
 	}
-	if data.index == nil || len(data.entries)*2 >= len(data.index) {
-		// Rebuild once the table would exceed a 50% load factor.
+	if data.index == nil || len(data.entries)*2 > len(data.index) {
+		// Rebuild once the table would exceed a 50% load factor. Equality is
+		// allowed: a table of size 2n already holds n entries and rebuilding
+		// at that point would allocate the same size again.
 		ensureHashIndex(data)
 		return
 	}
@@ -3825,20 +3908,24 @@ func (s *State) hashLookupKey(ctx context.Context, data *hashData, key Value) (i
 	if key.kind == KindString && key.obj != nil {
 		if keyData, ok := key.obj.data.(*stringData); ok &&
 			data.index != nil && data.indexBuilt == len(data.entries) {
-			mask := len(data.index) - 1
-			position := int(uint64(keyData.cachedHash())^uint64(key.kind)*kindHashSalt) & mask
+			keyText := keyData.str()
+			index := data.index
+			salt := uint64(kindHashSalt)
+			salt *= uint64(KindString)
+			mask := len(index) - 1
+			position := int(uint64(keyData.cachedHash())^salt) & mask
 			for {
-				index := data.index[position]
-				if index < 0 {
+				entryIndex := index[position]
+				if entryIndex < 0 {
 					return -1, false, nil
 				}
-				entryKey := data.entries[index].key
+				entryKey := data.entries[entryIndex].key
 				if entryKey.kind == KindString && entryKey.obj != nil {
-					if entryData, ok := entryKey.obj.data.(*stringData); ok && entryData.str() == keyData.str() {
-						return int(index), true, nil
+					if entryData, ok := entryKey.obj.data.(*stringData); ok && entryData.str() == keyText {
+						return int(entryIndex), true, nil
 					}
 				} else if hashPrimitiveEqual(entryKey, key) {
-					return int(index), true, nil
+					return int(entryIndex), true, nil
 				}
 				position = (position + 1) & mask
 			}
@@ -5115,6 +5202,25 @@ func (s *State) arrayEachMethod(ctx context.Context, self Value, args []Value, k
 	if !ok {
 		return Nil, fmt.Errorf("mrbvm: not an array")
 	}
+	// A plain blockData block is by far the most common case for Array#each.
+	// Invoke it directly so the loop does not go through callBlock1/callBlock
+	// and their symbol/native dispatch on every element.
+	if block.Kind() == KindObject && block.obj != nil {
+		if blockBody, ok := block.obj.data.(*blockData); ok {
+			var arg [1]Value
+			for _, value := range data.values {
+				arg[0] = value
+				_, err := s.executeFrame(ctx, blockBody.irep, blockBody.self, blockBody.targetClass, arg[:], Nil, Nil, blockBody.env, blockBody.mid, blockBody.owner, blockBody.cref, blockBody.program, blockBody.strict)
+				if err != nil {
+					if br, ok := err.(*unwindSignal); ok && br.kind == unwindBreak {
+						return br.value, nil
+					}
+					return Nil, err
+				}
+			}
+			return self, nil
+		}
+	}
 	for _, value := range data.values {
 		_, err := s.callBlock1(ctx, block, value, Nil)
 		if err != nil {
@@ -5130,12 +5236,12 @@ func (s *State) arrayEachMethod(ctx context.Context, self Value, args []Value, k
 func (s *State) procCallMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	if self.Kind() == KindObject && self.obj != nil {
 		if data, ok := self.obj.data.(*blockData); ok {
-			if data.strict && data.targetClass != nil && data.visibility != "" {
+			if data.strict && data.targetClass != nil && data.visibility != blockVisibilityInherit {
 				saved := data.targetClass.defaultVisibility
-				data.targetClass.defaultVisibility = data.visibility
+				data.targetClass.defaultVisibility = data.visibility.String()
 				defer func() { data.targetClass.defaultVisibility = saved }()
 			}
-			result, err := s.executeFrame(ctx, data.irep, data.self, data.targetClass, args, kw, block, data.env, data.mid, data.owner, data.cref, data.strict)
+			result, err := s.executeFrame(ctx, data.irep, data.self, data.targetClass, args, kw, block, data.env, data.mid, data.owner, data.cref, data.program, data.strict)
 			if sig, ok := err.(*unwindSignal); ok && sig.kind == unwindBreak && sig.target == nil {
 				return Nil, &unwindSignal{kind: unwindException, value: newException(s.LocalJumpErrorClass, "break from proc-closure")}
 			}
@@ -5165,7 +5271,7 @@ func (s *State) callBlockWithSelfAndBlock(ctx context.Context, block Value, self
 				}
 				copyData.targetClass = self.obj.singleton
 			}
-			return s.executeFrame(ctx, copyData.irep, self, copyData.targetClass, args, kw, passedBlock, copyData.env, copyData.mid, copyData.owner, copyData.cref, copyData.strict)
+			return s.executeFrame(ctx, copyData.irep, self, copyData.targetClass, args, kw, passedBlock, copyData.env, copyData.mid, copyData.owner, copyData.cref, copyData.program, copyData.strict)
 		}
 	}
 	return s.callBlock(ctx, block, args, kw)
@@ -5186,7 +5292,7 @@ func (s *State) callBlockWithSelf(ctx context.Context, block Value, self Value, 
 				}
 				copyData.targetClass = self.obj.singleton
 			}
-			return s.executeFrame(ctx, copyData.irep, self, copyData.targetClass, args, kw, Nil, copyData.env, copyData.mid, copyData.owner, copyData.cref, copyData.strict)
+			return s.executeFrame(ctx, copyData.irep, self, copyData.targetClass, args, kw, Nil, copyData.env, copyData.mid, copyData.owner, copyData.cref, copyData.program, copyData.strict)
 		}
 	}
 	return s.callBlock(ctx, block, args, kw)
@@ -5205,6 +5311,11 @@ func (s *State) callHashPairBlock(ctx context.Context, block Value, entry hashEn
 func (s *State) callBlock1(ctx context.Context, block Value, arg Value, kw Value) (Value, error) {
 	var buffer [1]Value
 	buffer[0] = arg
+	if block.Kind() == KindObject && block.obj != nil {
+		if data, ok := block.obj.data.(*blockData); ok {
+			return s.executeFrame(ctx, data.irep, data.self, data.targetClass, buffer[:], kw, Nil, data.env, data.mid, data.owner, data.cref, data.program, data.strict)
+		}
+	}
 	return s.callBlock(ctx, block, buffer[:], kw)
 }
 
@@ -5214,6 +5325,11 @@ func (s *State) callBlock2(ctx context.Context, block Value, first, second Value
 	var buffer [2]Value
 	buffer[0] = first
 	buffer[1] = second
+	if block.Kind() == KindObject && block.obj != nil {
+		if data, ok := block.obj.data.(*blockData); ok {
+			return s.executeFrame(ctx, data.irep, data.self, data.targetClass, buffer[:], kw, Nil, data.env, data.mid, data.owner, data.cref, data.program, data.strict)
+		}
+	}
 	return s.callBlock(ctx, block, buffer[:], kw)
 }
 
@@ -5240,7 +5356,7 @@ func (s *State) callBlock(ctx context.Context, block Value, args []Value, kw Val
 	if !ok {
 		return Nil, fmt.Errorf("mrbvm: value is not a block")
 	}
-	return s.executeFrame(ctx, data.irep, data.self, data.targetClass, args, kw, Nil, data.env, data.mid, data.owner, data.cref, data.strict)
+	return s.executeFrame(ctx, data.irep, data.self, data.targetClass, args, kw, Nil, data.env, data.mid, data.owner, data.cref, data.program, data.strict)
 }
 
 func (s *State) kernelPrint(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -5283,6 +5399,26 @@ func (s *State) newVisibilityError(kind, name string, recv Value) Value {
 		data.receiverSet = true
 	}
 	return exception
+}
+
+// methodVisibilityCouldFail reports whether visibilityErrorForMethod could
+// reject this send. The common case (a public method on a receiver different
+// from self) has empty private/protected tables on the method's owner.
+func (s *State) methodVisibilityCouldFail(m *method, recv, self Value) bool {
+	if s.privateMethodCount == 0 && s.protectedCount == 0 {
+		return false
+	}
+	if self.obj != nil && recv.obj == self.obj {
+		return false
+	}
+	owner := m.owner
+	if owner == nil {
+		return true
+	}
+	if len(owner.privateMethods) != 0 {
+		return true
+	}
+	return s.protectedCount > 0 && len(owner.protectedMethods) != 0
 }
 
 func (s *State) visibilityErrorForMethod(m *method, recv, self Value, name string) error {
@@ -5589,6 +5725,21 @@ func (s *State) builtinSetIndexCall(recvClass *Class) (*method, bool) {
 }
 
 func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
+	// Arrays and hashes built by the VM have no per-object class or singleton,
+	// so their [] lookup resolves directly to the builtin while the method
+	// table is unchanged. Skip the generic class lookup on this hot path.
+	if recv.kind == KindObject && recv.obj != nil && recv.obj.class == nil && recv.obj.singleton == nil && s.methodGeneration == s.indexBuiltinGen {
+		switch recv.obj.data.(type) {
+		case *arrayData:
+			if s.arrayIndexOK {
+				return s.index(ctx, recv, index)
+			}
+		case *hashData:
+			if s.hashIndexOK {
+				return s.index(ctx, recv, index)
+			}
+		}
+	}
 	if _, isClass := s.asClass(recv); !isClass {
 		recvClass := s.classOf(recv)
 		if b, ok := s.builtinIndexCall(recvClass); ok {
@@ -5626,6 +5777,18 @@ func (s *State) indexOp(ctx context.Context, recv, index Value) (Value, error) {
 }
 
 func (s *State) setIndexOp(ctx context.Context, recv, index, value Value) (Value, error) {
+	if recv.kind == KindObject && recv.obj != nil && recv.obj.class == nil && recv.obj.singleton == nil && s.methodGeneration == s.indexBuiltinGen {
+		switch recv.obj.data.(type) {
+		case *arrayData:
+			if s.arraySetOK {
+				return s.setIndex(ctx, recv, index, value)
+			}
+		case *hashData:
+			if s.hashSetOK {
+				return s.setIndex(ctx, recv, index, value)
+			}
+		}
+	}
 	if _, isClass := s.asClass(recv); !isClass {
 		recvClass := s.classOf(recv)
 		if b, ok := s.builtinSetIndexCall(recvClass); ok {

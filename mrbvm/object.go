@@ -173,16 +173,55 @@ type environment struct {
 	evalFrames []*environment
 }
 
+// blockVisibility records the method visibility in effect where a block was
+// created. Storing it as an enum keeps blockData compact; the empty string
+// semantics ("inherit at call time") map to blockVisibilityInherit.
+type blockVisibility uint8
+
+const (
+	blockVisibilityInherit blockVisibility = iota
+	blockVisibilityPublic
+	blockVisibilityPrivate
+	blockVisibilityProtected
+)
+
+func blockVisibilityOf(name string) blockVisibility {
+	switch name {
+	case "public":
+		return blockVisibilityPublic
+	case "private":
+		return blockVisibilityPrivate
+	case "protected":
+		return blockVisibilityProtected
+	default:
+		return blockVisibilityInherit
+	}
+}
+
+func (v blockVisibility) String() string {
+	switch v {
+	case blockVisibilityPublic:
+		return "public"
+	case blockVisibilityPrivate:
+		return "private"
+	case blockVisibilityProtected:
+		return "protected"
+	default:
+		return ""
+	}
+}
+
 type blockData struct {
 	irep        *Irep
+	program     *irepProgram
 	env         *environment
 	self        Value
 	targetClass *Class
-	strict      bool
-	mid         string
 	owner       *Class
-	visibility  string
 	cref        *Class
+	mid         string
+	strict      bool
+	visibility  blockVisibility
 }
 
 // exceptionData is the payload of a Ruby exception object.
@@ -515,12 +554,26 @@ func (c *Class) applyVisibility(name string) {
 	}
 }
 
+func (c *Class) allocNativeMethod(name string, fn NativeFunc) *method {
+	if c.state != nil {
+		return c.state.allocNativeMethod(c, name, fn)
+	}
+	return &method{owner: c, name: name, native: fn}
+}
+
+func (c *Class) allocIrepMethod(name string, irep *Irep) *method {
+	if c.state != nil {
+		return c.state.allocIrepMethod(c, name, irep)
+	}
+	return &method{owner: c, name: name, irep: irep}
+}
+
 func (c *Class) define(name string, fn NativeFunc) {
 	if c.state != nil {
 		c.state.methodGeneration++
 	}
 	if c.singletonOf != nil {
-		c.singletonOf.ensureClassMethods()[name] = &method{owner: c, name: name, native: fn}
+		c.singletonOf.ensureClassMethods()[name] = c.allocNativeMethod(name, fn)
 		if c.defaultVisibility == "private" {
 			if !c.singletonOf.privateClassMethods[name] && c.state != nil {
 				c.state.classPrivateCount++
@@ -535,7 +588,7 @@ func (c *Class) define(name string, fn NativeFunc) {
 		c.noteDefinition(name)
 		return
 	}
-	c.ensureMethods()[name] = &method{owner: c, name: name, native: fn}
+	c.ensureMethods()[name] = c.allocNativeMethod(name, fn)
 	delete(c.undefMethods, name)
 	c.applyVisibility(name)
 	c.noteDefinition(name)
@@ -546,7 +599,7 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 		c.state.methodGeneration++
 	}
 	if c.singletonOf != nil {
-		c.singletonOf.ensureClassMethods()[name] = &method{owner: c, name: name, irep: irep}
+		c.singletonOf.ensureClassMethods()[name] = c.allocIrepMethod(name, irep)
 		delete(c.singletonOf.undefMethods, name)
 		if c.defaultVisibility == "private" {
 			if !c.singletonOf.privateClassMethods[name] && c.state != nil {
@@ -562,7 +615,7 @@ func (c *Class) defineIrep(name string, irep *Irep) {
 		c.noteDefinition(name)
 		return
 	}
-	m := &method{owner: c, name: name, irep: irep}
+	m := c.allocIrepMethod(name, irep)
 	c.ensureMethods()[name] = m
 	delete(c.undefMethods, name)
 	c.applyVisibility(name)
@@ -583,7 +636,7 @@ func (c *Class) defineClassIrep(name string, irep *Irep) {
 	if c.state != nil {
 		c.state.methodGeneration++
 	}
-	c.ensureClassMethods()[name] = &method{owner: c, name: name, irep: irep}
+	c.ensureClassMethods()[name] = c.allocIrepMethod(name, irep)
 	delete(c.undefMethods, name)
 	c.noteDefinition(name)
 }
