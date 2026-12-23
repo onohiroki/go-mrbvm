@@ -4,7 +4,7 @@ go 1.24
 
 require (
 	github.com/dlclark/regexp2 v1.11.5
-	github.com/onohiroki/go-mrbc v0.3.4
+	github.com/onohiroki/go-mrbc v0.3.5
 )
 
 retract v0.1.1 // published go.sum did not match the module checksum

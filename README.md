@@ -154,6 +154,7 @@ Design and plan:
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.3.5.md](docs/release-notes/v0.3.5.md) — v0.3.5 interpreter and string optimizations
 - [docs/release-notes/v0.3.4.md](docs/release-notes/v0.3.4.md) — v0.3.4 VM performance improvements and macro benchmarks
 - [docs/release-notes/v0.3.1.md](docs/release-notes/v0.3.1.md) — v0.3.1 gomrbpack replace-build fix
 - [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md) — v0.3.0 mruby 4.1.1 compatibility
@@ -203,7 +204,7 @@ The shared contract is deliberately small:
 - instruction encoding/decoding
 - the conformance corpus owned by `go-mrbc` and consumed by both
 
-The released module pins `github.com/onohiroki/go-mrbc` v0.3.4. During
+The released module pins `github.com/onohiroki/go-mrbc` v0.3.5. During
 coordinated development, a working tree may instead use a `replace` for the
 sibling `../go-mrbc` checkout; a published release removes the replace and
 pins a tagged compiler version. The order is described in
@@ -231,12 +232,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.3.4 release is available from the Go module proxy:
+The v0.3.5 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.4
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.4
-go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.4
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.5
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.5
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.5
 ```
 
 Or build all commands from a checkout:
