@@ -4927,7 +4927,26 @@ func (s *State) fastConstantValue(m *method) (Value, bool) {
 		return Nil, false
 	}
 	program, err := s.program(m.irep)
-	if err != nil || len(program.instructions) != 3 {
+	if err != nil {
+		return Nil, false
+	}
+	if len(program.instructions) == 2 && program.instructions[0].Op == bytecode.OpENTER {
+		var value Value
+		switch program.instructions[1].Op {
+		case bytecode.OpRETNIL:
+			value = Nil
+		case bytecode.OpRETTRUE:
+			value = True
+		case bytecode.OpRETFALSE:
+			value = False
+		default:
+			return Nil, false
+		}
+		m.fastKind = methodFastConstant
+		m.fastValue = value
+		return value, true
+	}
+	if len(program.instructions) != 3 {
 		return Nil, false
 	}
 	enter := program.instructions[0]
