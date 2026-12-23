@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"strings"
+	"unsafe"
 )
 
 type stringData struct {
@@ -59,27 +60,169 @@ type rangeData struct {
 	exclusive bool
 }
 
+// ivarEntry is one instance variable. Objects usually carry only a handful
+// of ivars, so a small slice scanned linearly is cheaper to allocate and
+// faster to read than a map.
+type ivarEntry struct {
+	name  string
+	value Value
+}
+
 // Object is the base representation of a heap-allocated Ruby object.
 type Object struct {
 	class     *Class
 	singleton *Class
 	data      any
-	ivars     map[string]Value
+	ivars     []ivarEntry
 	frozen    bool
 }
 
-func (o *Object) ivar(name string) Value {
-	if o.ivars == nil {
-		return Nil
+// sameString compares strings, taking a pointer fast path for interned names.
+func sameString(a, b string) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	return o.ivars[name]
+	if len(a) == 0 {
+		return true
+	}
+	return unsafe.StringData(a) == unsafe.StringData(b) || a == b
+}
+
+func (o *Object) ivar(name string) Value {
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			return o.ivars[i].value
+		}
+	}
+	return Nil
+}
+
+// ivarCached is ivar with a one-slot index hint for the common case where all
+// instances of a class lay out their ivars in the same order.
+func (o *Object) ivarCached(name string, cache *int32) Value {
+	if idx := int(*cache) - 1; idx >= 0 && idx < len(o.ivars) && o.ivars[idx].name == name {
+		return o.ivars[idx].value
+	}
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			*cache = int32(i + 1)
+			return o.ivars[i].value
+		}
+	}
+	return Nil
+}
+
+func (o *Object) ivarOk(name string) (Value, bool) {
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			return o.ivars[i].value, true
+		}
+	}
+	return Nil, false
+}
+
+func (o *Object) hasIvar(name string) bool {
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Object) setIvar(name string, value Value) {
-	if o.ivars == nil {
-		o.ivars = make(map[string]Value)
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			o.ivars[i].value = value
+			return
+		}
 	}
-	o.ivars[name] = value
+	if o.ivars == nil {
+		o.ivars = make([]ivarEntry, 0, 4)
+	}
+	o.ivars = append(o.ivars, ivarEntry{name: name, value: value})
+}
+
+func (o *Object) setIvarCached(name string, value Value, cache *int32) {
+	if idx := int(*cache) - 1; idx >= 0 && idx < len(o.ivars) && o.ivars[idx].name == name {
+		o.ivars[idx].value = value
+		return
+	}
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			*cache = int32(i + 1)
+			o.ivars[i].value = value
+			return
+		}
+	}
+	if o.ivars == nil {
+		o.ivars = make([]ivarEntry, 0, 4)
+	}
+	o.ivars = append(o.ivars, ivarEntry{name: name, value: value})
+	*cache = int32(len(o.ivars))
+}
+
+// Inline ivar storage: the common case is an object with a small, fixed set
+// of instance variables. Keeping the entries next to the Object avoids a
+// separate allocation per object. The ivars slice points into the holder's
+// inline array and grows onto the heap normally if more ivars are added.
+type inlineObject1 struct {
+	obj   Object
+	ivars [1]ivarEntry
+}
+
+type inlineObject2 struct {
+	obj   Object
+	ivars [2]ivarEntry
+}
+
+type inlineObject3 struct {
+	obj   Object
+	ivars [3]ivarEntry
+}
+
+type inlineObject4 struct {
+	obj   Object
+	ivars [4]ivarEntry
+}
+
+// newPlainObject allocates an object with room for up to hint ivars inline.
+func newPlainObject(class *Class, hint int) Value {
+	if hint >= 1 && hint <= 4 {
+		switch hint {
+		case 1:
+			h := &inlineObject1{obj: Object{class: class}}
+			h.obj.ivars = h.ivars[:0]
+			return ObjectValue(&h.obj)
+		case 2:
+			h := &inlineObject2{obj: Object{class: class}}
+			h.obj.ivars = h.ivars[:0]
+			return ObjectValue(&h.obj)
+		case 3:
+			h := &inlineObject3{obj: Object{class: class}}
+			h.obj.ivars = h.ivars[:0]
+			return ObjectValue(&h.obj)
+		case 4:
+			h := &inlineObject4{obj: Object{class: class}}
+			h.obj.ivars = h.ivars[:0]
+			return ObjectValue(&h.obj)
+		}
+	}
+	return ObjectValue(&Object{class: class})
+}
+
+func (o *Object) deleteIvar(name string) (Value, bool) {
+	for i := range o.ivars {
+		if o.ivars[i].name == name {
+			value := o.ivars[i].value
+			last := len(o.ivars) - 1
+			o.ivars[i] = o.ivars[last]
+			o.ivars[last] = ivarEntry{}
+			o.ivars = o.ivars[:last]
+			return value, true
+		}
+	}
+	return Nil, false
 }
 
 // Class is a minimal mruby class or module.
@@ -122,6 +265,17 @@ type Class struct {
 	state                 *State
 	ancestorCache         []*Class
 	ancestorGen           uint32
+	// newKind caches how Class#new allocates and initializes instances of
+	// this class. newKindGen ties it to the state's ancestry generation.
+	newKind    uint8
+	newKindGen uint32
+	// initMethod caches the initialize method resolved for Class#new.
+	initMethod     *method
+	initGen        uint64
+	initCacheValid bool
+	// initIvarHint is the number of ivars the initialize body assigns, used
+	// to size inline ivar storage.
+	initIvarHint int
 }
 
 type method struct {
@@ -133,13 +287,44 @@ type method struct {
 	name           string
 	native         NativeFunc
 	irep           *Irep
+	program        *irepProgram
 	builtin        bool
 	// bodyVisibility is the visibility a class body had when it closed, for
 	// a method defined in that body. Evaluated source inside the method
 	// starts there.
 	bodyVisibility    string
 	hasBodyVisibility bool
+	// fastKind classifies tiny irep bodies that can execute without
+	// creating a call frame. Zero means "not analyzed yet".
+	fastKind      uint8
+	fastIvar      string
+	fastIvarIndex int32
+	fastValue     Value
+	// fastInit describes a trivial initialize body that only moves
+	// arguments into instance variables.
+	fastInitKind  uint8
+	fastInitReq   uint8
+	fastInitIvars []fastInitIvar
 }
+
+type fastInitIvar struct {
+	name string
+	arg  uint8
+}
+
+const (
+	methodFastUnknown uint8 = iota
+	methodFastNone
+	methodFastGetter
+	methodFastSetter
+	methodFastConstant
+)
+
+const (
+	methodFastInitUnknown uint8 = iota
+	methodFastInitNone
+	methodFastInitReady
+)
 
 func newMethod(m method) *method {
 	return &m
@@ -155,6 +340,7 @@ type environment struct {
 	parent      *environment
 	regs        []Value
 	block       Value
+	kw          Value
 	methodFrame bool
 	// pinned marks an environment a Binding reaches. The frame pool must not
 	// recycle it when its frame returns.
@@ -164,6 +350,9 @@ type environment struct {
 	// that a block made by the string can still forward the caller's
 	// arguments through a super.
 	evalForward *evalForward
+	// evalScope is the eval scope attached to this frame, if any. Storing
+	// it here lets the frame cleanup run without a closure over locals.
+	evalScope *evalScope
 	// extras holds locals an eval added to a frame whose register file is
 	// already full of temporaries. Writing them into regs would clobber a
 	// temporary the caller is using.

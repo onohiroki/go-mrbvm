@@ -62,7 +62,7 @@ func (s *State) kernelDefinedIvar(ctx context.Context, self Value, args []Value,
 	if self.obj == nil {
 		return Nil, nil
 	}
-	if _, ok := self.obj.ivars[normalizeIvarName(name)]; ok {
+	if self.obj.hasIvar(normalizeIvarName(name)) {
 		return StringValue("instance-variable"), nil
 	}
 	return Nil, nil

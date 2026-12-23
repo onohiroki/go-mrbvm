@@ -174,7 +174,7 @@ func (s *State) kernelCallerMethod(ctx context.Context, self Value, args []Value
 	}
 	values := make([]Value, len(frames))
 	for i, frame := range frames {
-		file := frame.file
+		file := frame.irep.Filename
 		if file == "" {
 			file = "unknown"
 		}
@@ -198,7 +198,7 @@ func (s *State) kernelCallerLocationsMethod(ctx context.Context, self Value, arg
 	}
 	values := make([]Value, len(frames))
 	for i, frame := range frames {
-		file := frame.file
+		file := frame.irep.Filename
 		if file == "" {
 			file = "unknown"
 		}
@@ -239,5 +239,5 @@ func (s *State) exceptionBacktraceLocationsMethod(ctx context.Context, self Valu
 }
 
 func (s *State) formatFrameForDebug(frame *callFrame) string {
-	return fmt.Sprintf("%s:%d", frame.file, frame.line)
+	return fmt.Sprintf("%s:%d", frame.irep.Filename, frame.line)
 }

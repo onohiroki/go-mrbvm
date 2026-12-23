@@ -204,21 +204,24 @@ type State struct {
 	// decide whether they may take their native fast path.
 	bopRedefined bool
 
-	frames             []callFrame
-	callDepth          int
-	programs           map[*Irep]*irepProgram
-	methodChunks       [][]method
-	stringPlusBuiltin  *method
-	objectEqBuiltin    *method
-	regFree            [][]Value
-	argFree            [][]Value
-	envFree            []*environment
-	gcEnabled          bool
-	gcGenerational     bool
-	ancestryGeneration uint32
-	methodGeneration   uint64
-	indexOpCache       methodCacheEntry
-	setIndexOpCache    methodCacheEntry
+	frames               []callFrame
+	callDepth            int
+	programs             map[*Irep]*irepProgram
+	symIntern            map[string]string
+	methodChunks         [][]method
+	stringPlusBuiltin    *method
+	objectEqBuiltin      *method
+	regFree              [][]Value
+	argFree              [][]Value
+	envFree              []*environment
+	gcEnabled            bool
+	gcGenerational       bool
+	ancestryGeneration   uint32
+	constantGeneration   uint64
+	methodGeneration     uint64
+	classNewMethodMethod *method
+	indexOpCache         methodCacheEntry
+	setIndexOpCache      methodCacheEntry
 
 	policy             *sandbox.Policy
 	maxInstructions    uint64
@@ -331,6 +334,7 @@ func New(opts Options) *State {
 		immediateSingletons: make(map[Kind]*Class),
 		globals:             make(map[string]Value),
 		pendingSuperStart:   -1,
+		constantGeneration:  1,
 		constants:           make(map[string]Value),
 		stdin:               stdin,
 		stdout:              stdout,
@@ -537,6 +541,7 @@ func New(opts Options) *State {
 	})
 	s.BasicObjectClass.define("__send__", s.objectSendMethod)
 	s.ClassClass.define("new", s.classNewMethod)
+	s.classNewMethodMethod, _ = s.ClassClass.lookup("new")
 	s.ClassClass.define("allocate", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		class, ok := s.asClass(self)
 		if !ok {
@@ -627,6 +632,7 @@ func New(opts Options) *State {
 				}
 			}
 		}
+		s.methodGeneration++
 		return namesResult(args), nil
 	})
 	s.ClassClass.define("protected", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -664,6 +670,7 @@ func New(opts Options) *State {
 				}
 			}
 		}
+		s.methodGeneration++
 		return namesResult(args), nil
 	})
 	s.ClassClass.define("public", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -707,6 +714,7 @@ func New(opts Options) *State {
 				}
 			}
 		}
+		s.methodGeneration++
 		return namesResult(args), nil
 	})
 	s.ClassClass.define("module_function", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -762,6 +770,7 @@ func New(opts Options) *State {
 		delete(class.privateConstants, name)
 		delete(class.deprecatedConstants, name)
 		delete(s.constants, name)
+		s.constantGeneration++
 		return value, nil
 	})
 	s.ClassClass.define("undef_method", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -809,6 +818,7 @@ func New(opts Options) *State {
 				s.classPrivateCount++
 			}
 		}
+		s.methodGeneration++
 		return self, nil
 	})
 	s.ClassClass.define("public_class_method", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -835,6 +845,7 @@ func New(opts Options) *State {
 				}
 			}
 		}
+		s.methodGeneration++
 		return self, nil
 	})
 
@@ -1834,6 +1845,9 @@ func includeModule(class, module *Class) {
 	for name, value := range module.constants {
 		if _, exists := class.constants[name]; !exists {
 			class.ensureConstants()[name] = value
+			if class.state != nil {
+				class.state.constantGeneration++
+			}
 		}
 	}
 	found := false
@@ -2112,11 +2126,11 @@ func (s *State) objectInstanceVariablesMethod(ctx context.Context, self Value, a
 		return ArrayValue(nil), nil
 	}
 	names := make([]Value, 0, len(self.obj.ivars))
-	for name := range self.obj.ivars {
-		if !strings.HasPrefix(name, "@") {
+	for _, iv := range self.obj.ivars {
+		if !strings.HasPrefix(iv.name, "@") {
 			continue
 		}
-		names = append(names, SymbolValue(name))
+		names = append(names, SymbolValue(iv.name))
 	}
 	return ArrayValue(names), nil
 }
@@ -2160,11 +2174,10 @@ func (s *State) objectRemoveInstanceVariableMethod(ctx context.Context, self Val
 	if !strings.HasPrefix(name, "@") {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "invalid instance variable name")}
 	}
-	value, found := self.obj.ivars[name]
+	value, found := self.obj.deleteIvar(name)
 	if !found {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "instance variable "+name+" not defined")}
 	}
-	delete(self.obj.ivars, name)
 	return value, nil
 }
 
@@ -2184,8 +2197,7 @@ func (s *State) objectInstanceVariableDefinedMethod(ctx context.Context, self Va
 		return False, nil
 	}
 	name := normalizeIvarName(args[0].String())
-	_, ok := self.obj.ivars[name]
-	return BoolValue(ok), nil
+	return BoolValue(self.obj.hasIvar(name)), nil
 }
 
 func (s *State) objectMethodsMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -2311,6 +2323,7 @@ func (s *State) classConstSetMethod(ctx context.Context, self Value, args []Valu
 	if class == s.ObjectClass {
 		s.ensureConstants()[name] = args[1]
 	}
+	s.constantGeneration++
 	return args[1], nil
 }
 
@@ -2335,24 +2348,69 @@ func frozenString(text string) Value {
 	return value
 }
 
+const (
+	newKindUnknown uint8 = iota
+	newKindError
+	newKindSingletonError
+	newKindModule
+	newKindClass
+	newKindRange
+	newKindArray
+	newKindHash
+	newKindString
+	newKindException
+	newKindObject
+)
+
+// classifyNew computes how Class#new allocates an instance of class. The
+// result only depends on the class hierarchy (and the class's own flags), so
+// it is cached against the ancestry generation.
+func (s *State) classifyNew(class *Class) uint8 {
+	if class.newKind != newKindUnknown && class.newKindGen == s.ancestryGeneration {
+		return class.newKind
+	}
+	kind := newKindObject
+	switch {
+	case class == s.MatchDataClass || s.classIsSubclass(class, s.MatchDataClass):
+		kind = newKindError
+	case class == s.BindingClass:
+		kind = newKindError
+	case s.ProcessStatusClass != nil && s.classIsSubclass(class, s.ProcessStatusClass):
+		kind = newKindError
+	case class.singletonOf != nil || class.isSingleton:
+		kind = newKindSingletonError
+	case class == s.ModuleClass:
+		kind = newKindModule
+	case class == s.ClassClass:
+		kind = newKindClass
+	case s.classIsSubclass(class, s.RangeClass):
+		kind = newKindRange
+	case s.classIsSubclass(class, s.ArrayClass):
+		kind = newKindArray
+	case s.classIsSubclass(class, s.HashClass):
+		kind = newKindHash
+	case s.classIsSubclass(class, s.StringClass):
+		kind = newKindString
+	case s.classIsSubclass(class, s.ExceptionClass):
+		kind = newKindException
+	}
+	class.newKind = kind
+	class.newKindGen = s.ancestryGeneration
+	return kind
+}
+
 func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	class, ok := s.asClass(self)
 	if !ok {
 		return Nil, fmt.Errorf("mrbvm: Class#new receiver is not a class")
 	}
-	if class == s.MatchDataClass || s.classIsSubclass(class, s.MatchDataClass) {
+	kind := s.classifyNew(class)
+	switch kind {
+	case newKindError:
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
-	}
-	if class == s.BindingClass {
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
-	}
-	if s.ProcessStatusClass != nil && s.classIsSubclass(class, s.ProcessStatusClass) {
-		return Nil, &unwindSignal{kind: unwindException, value: newException(s.NoMethodErrorClass, "undefined method 'new' for Class")}
-	}
-	if class.singletonOf != nil || class.isSingleton {
+	case newKindSingletonError:
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't create instance of singleton class")}
-	}
-	if class == s.ModuleClass {
+	case newKindModule:
 		created := newClass("#<Module>", nil)
 		created.isModule = true
 		s.ensureClassObject(created)
@@ -2366,8 +2424,7 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 			}
 		}
 		return createdValue, nil
-	}
-	if class == s.ClassClass {
+	case newKindClass:
 		super := s.ObjectClass
 		if len(args) > 0 {
 			parent, ok := s.asClass(args[0])
@@ -2399,9 +2456,8 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 			}
 		}
 		return createdValue, nil
-	}
 
-	if s.classIsSubclass(class, s.RangeClass) {
+	case newKindRange:
 		if len(args) < 2 || len(args) > 3 {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
 		}
@@ -2417,8 +2473,8 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 	}
 
 	var instance Value
-	switch {
-	case s.classIsSubclass(class, s.ArrayClass):
+	switch kind {
+	case newKindArray:
 		values := []Value(nil)
 		if len(args) == 1 {
 			if args[0].Kind() == KindInt {
@@ -2452,7 +2508,7 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 			}
 		}
 		instance = ObjectValue(&Object{class: class, data: &arrayData{values: values}})
-	case s.classIsSubclass(class, s.HashClass):
+	case newKindHash:
 		if len(args) > 1 || (!block.IsNil() && len(args) > 0) {
 			return Nil, &unwindSignal{kind: unwindException, value: newException(s.ArgumentErrorClass, "wrong number of arguments")}
 		}
@@ -2463,13 +2519,13 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 			data.defaultValue = args[0]
 		}
 		instance = ObjectValue(&Object{class: class, data: data})
-	case s.classIsSubclass(class, s.StringClass):
+	case newKindString:
 		value := ""
 		if len(args) > 0 {
 			value = args[0].ToS()
 		}
 		instance = Value{kind: KindString, obj: &Object{class: class, data: &stringData{raw: value}}}
-	case s.classIsSubclass(class, s.ExceptionClass):
+	case newKindException:
 		message := ""
 		if len(args) > 0 {
 			message = args[0].ToS()
@@ -2504,14 +2560,370 @@ func (s *State) classNewMethod(ctx context.Context, self Value, args []Value, kw
 			}
 		}
 	default:
-		instance = ObjectValue(&Object{class: class})
+		initMethod := s.cachedInitMethod(class)
+		instance = newPlainObject(class, class.initIvarHint)
+		if initMethod != nil {
+			if writes, req, ok := s.fastInitFor(initMethod); ok && kw.IsNil() && len(args) == req {
+				for i := range writes {
+					instance.obj.setIvar(writes[i].name, args[writes[i].arg])
+				}
+				return instance, nil
+			}
+			if kw.IsNil() && block.IsNil() {
+				if simple, ok, err := s.simpleInit(ctx, class, initMethod, args); ok {
+					if err != nil {
+						return Nil, err
+					}
+					return simple, nil
+				}
+			}
+			if _, err := s.invoke(ctx, initMethod, instance, args, kw, block); err != nil {
+				return Nil, err
+			}
+		}
+		return instance, nil
 	}
-	if m, ok := class.lookup("initialize"); ok {
-		if _, err := s.invoke(ctx, m, instance, args, kw, block); err != nil {
+	initMethod := s.cachedInitMethod(class)
+	if initMethod != nil {
+		if writes, req, ok := s.fastInitFor(initMethod); ok && kw.IsNil() && len(args) == req {
+			for i := range writes {
+				instance.obj.setIvar(writes[i].name, args[writes[i].arg])
+			}
+			return instance, nil
+		}
+		if _, err := s.invoke(ctx, initMethod, instance, args, kw, block); err != nil {
 			return Nil, err
 		}
 	}
 	return instance, nil
+}
+
+// simpleInit executes a small initialize body without creating a full call
+// frame. It supports the common constructor shape used by benchmarks and
+// ordinary classes: literals, constants, Vec-style nested `new`, MOVE, SETIV
+// and RETURN. It returns (instance, true, nil) on success; (Nil, false, nil)
+// when the body uses an unsupported instruction, so the caller can fall
+// back to the normal interpreter.
+func (s *State) simpleInit(ctx context.Context, class *Class, m *method, args []Value) (Value, bool, error) {
+	if m == nil || m.native != nil || m.body != nil || m.irep == nil || len(m.irep.Catch) != 0 {
+		return Nil, false, nil
+	}
+	irep := m.irep
+	program, err := s.program(irep)
+	if err != nil {
+		return Nil, false, nil
+	}
+	ins := program.instructions
+	if len(ins) == 0 || ins[0].Op != bytecode.OpENTER {
+		return Nil, false, nil
+	}
+	aspec := ins[0].Operands[0]
+	req := int((aspec >> 18) & 0x1f)
+	opt := int((aspec >> 13) & 0x1f)
+	hasRest := (aspec>>12)&1 != 0
+	post := int((aspec >> 7) & 0x1f)
+	key := int((aspec >> 2) & 0x1f)
+	kdict := (aspec>>1)&1 != 0
+	hasBlock := aspec&1 != 0
+	noBlock := (aspec>>23)&1 != 0
+	if opt != 0 || hasRest || post != 0 || key != 0 || kdict || hasBlock || noBlock || len(args) != req {
+		return Nil, false, nil
+	}
+	nregs := int(irep.Nregs)
+	if nlocals := int(irep.Nlocals); nlocals > nregs {
+		nregs = nlocals
+	}
+	if nregs < req+1 {
+		return Nil, false, nil
+	}
+	regs := make([]Value, nregs+2)
+	for i := 0; i < req; i++ {
+		regs[1+i] = args[i]
+	}
+	cref := m.cref
+	if cref == nil {
+		cref = m.owner
+	}
+	instance := newPlainObject(class, class.initIvarHint)
+	for pc := 1; pc < len(ins); pc++ {
+		in := &ins[pc]
+		switch in.Op {
+		case bytecode.OpNOP:
+		case bytecode.OpMOVE:
+			dst, src := int(in.Operands[0]), int(in.Operands[1])
+			if dst >= len(regs) || src >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[dst] = regs[src]
+		case bytecode.OpLOADNIL:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = Nil
+		case bytecode.OpLOADTRUE:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = True
+		case bytecode.OpLOADFALSE:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = False
+		case bytecode.OpLOADI_0, bytecode.OpLOADI_1, bytecode.OpLOADI_2, bytecode.OpLOADI_3,
+			bytecode.OpLOADI_4, bytecode.OpLOADI_5, bytecode.OpLOADI_6, bytecode.OpLOADI_7:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = IntValue(int64(in.Op - bytecode.OpLOADI_0))
+		case bytecode.OpLOADI__1:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = IntValue(-1)
+		case bytecode.OpLOADI8:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = IntValue(int64(int8(in.Operands[1])))
+		case bytecode.OpLOADI16:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = IntValue(int64(int16(in.Operands[1])))
+		case bytecode.OpLOADI32:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = IntValue(int64(in.Operands[1]))
+		case bytecode.OpLOADL:
+			if int(in.Operands[0]) >= len(regs) {
+				return Nil, false, nil
+			}
+			value, err := s.poolValue(irep, int(in.Operands[1]))
+			if err != nil {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = value
+		case bytecode.OpGETCONST:
+			if int(in.Operands[0]) >= len(regs) || int(in.Operands[1]) >= len(program.syms) {
+				return Nil, false, nil
+			}
+			name := program.syms[in.Operands[1]]
+			value, found := lookupLexicalConstant(cref, name)
+			if !found {
+				if candidate, ok := s.ObjectClass.constants[name]; ok {
+					value, found = candidate, true
+				}
+			}
+			if !found {
+				if builtin, ok := s.constants[name]; ok {
+					value, found = builtin, true
+				}
+			}
+			if !found {
+				return Nil, false, nil
+			}
+			regs[in.Operands[0]] = value
+		case bytecode.OpSEND, bytecode.OpSSEND:
+			a := int(in.Operands[0])
+			if a+1 >= len(regs) {
+				return Nil, false, nil
+			}
+			name := ""
+			if int(in.Operands[1]) < len(program.syms) {
+				name = program.syms[in.Operands[1]]
+			}
+			if name != "new" {
+				return Nil, false, nil
+			}
+			recv := regs[a]
+			if in.Op == bytecode.OpSSEND {
+				recv = s.classValue(class) // best effort; usually unused
+			}
+			_, ok := s.asClass(recv)
+			if !ok {
+				return Nil, false, nil
+			}
+			argInfo := in.Operands[2]
+			n := int(argInfo & 0x0f)
+			k := int((argInfo >> 4) & 0x0f)
+			if n == 15 || k != 0 || (argInfo>>12)&1 != 0 {
+				return Nil, false, nil
+			}
+			args2 := make([]Value, n)
+			copy(args2, regs[a+1:a+1+n])
+			value, err := s.classNewMethod(ctx, recv, args2, Nil, Nil)
+			if err != nil {
+				return Nil, false, err
+			}
+			regs[a] = value
+		case bytecode.OpSETIV:
+			src, sym := int(in.Operands[0]), int(in.Operands[1])
+			if src >= len(regs) || sym >= len(irep.Syms) {
+				return Nil, false, nil
+			}
+			instance.obj.setIvar(program.syms[sym], regs[src])
+		case bytecode.OpRETURN:
+			if pc != len(ins)-1 {
+				return Nil, false, nil
+			}
+		default:
+			return Nil, false, nil
+		}
+	}
+	return instance, true, nil
+}
+
+// cachedInitMethod resolves Class#new's initialize method and caches it until
+// the next method definition. It also estimates how many inline ivar slots an
+// instance will need by counting distinct SETIV targets in the body.
+func (s *State) cachedInitMethod(class *Class) *method {
+	if class.initCacheValid && class.initGen == s.methodGeneration {
+		return class.initMethod
+	}
+	initMethod, _ := class.lookup("initialize")
+	class.initMethod = initMethod
+	class.initGen = s.methodGeneration
+	class.initCacheValid = true
+	hint := 0
+	if initMethod != nil && initMethod.native == nil && initMethod.body == nil && initMethod.irep != nil && len(initMethod.irep.Catch) == 0 {
+		if program, err := s.program(initMethod.irep); err == nil {
+			var seen [4]uint32
+			unique := 0
+			for i := range program.instructions {
+				in := &program.instructions[i]
+				if in.Op != bytecode.OpSETIV {
+					continue
+				}
+				sym := in.Operands[1]
+				dup := false
+				for j := 0; j < unique; j++ {
+					if seen[j] == sym {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					continue
+				}
+				if unique < len(seen) {
+					seen[unique] = sym
+					unique++
+				}
+				hint = unique
+				if unique == 4 {
+					break
+				}
+			}
+			if hint > 4 {
+				hint = 4
+			}
+		}
+	}
+	class.initIvarHint = hint
+	return initMethod
+}
+
+// fastInitFor reports whether m is an initialize-style method whose body only
+// copies its positional arguments into instance variables. The class-new path
+// can then skip creating a frame and environment for the call.
+func (s *State) fastInitFor(m *method) ([]fastInitIvar, int, bool) {
+	switch m.fastInitKind {
+	case methodFastInitReady:
+		return m.fastInitIvars, int(m.fastInitReq), true
+	case methodFastInitNone:
+		return nil, 0, false
+	}
+	m.fastInitKind = methodFastInitNone
+	if m.native != nil || m.body != nil || m.irep == nil || len(m.irep.Catch) != 0 {
+		return nil, 0, false
+	}
+	irep := m.irep
+	program, err := s.program(irep)
+	if err != nil {
+		return nil, 0, false
+	}
+	ins := program.instructions
+	if len(ins) < 2 {
+		return nil, 0, false
+	}
+	enter := ins[0]
+	if enter.Op != bytecode.OpENTER {
+		return nil, 0, false
+	}
+	aspec := enter.Operands[0]
+	req := int((aspec >> 18) & 0x1f)
+	opt := int((aspec >> 13) & 0x1f)
+	hasRest := (aspec>>12)&1 != 0
+	post := int((aspec >> 7) & 0x1f)
+	key := int((aspec >> 2) & 0x1f)
+	kdict := (aspec>>1)&1 != 0
+	hasBlock := aspec&1 != 0
+	noBlock := (aspec>>23)&1 != 0
+	if opt != 0 || hasRest || post != 0 || key != 0 || kdict || hasBlock || noBlock {
+		return nil, 0, false
+	}
+	nregs := int(irep.Nregs)
+	if nlocals := int(irep.Nlocals); nlocals > nregs {
+		nregs = nlocals
+	}
+	if nregs < req+1 {
+		return nil, 0, false
+	}
+	origins := make([]int, nregs)
+	for i := range origins {
+		origins[i] = -1
+	}
+	for i := 0; i < req; i++ {
+		origins[1+i] = i
+	}
+	var writes []fastInitIvar
+	for i := 1; i < len(ins); i++ {
+		in := ins[i]
+		switch in.Op {
+		case bytecode.OpNOP:
+		case bytecode.OpMOVE:
+			dst, src := int(in.Operands[0]), int(in.Operands[1])
+			if dst >= nregs || src >= nregs {
+				return nil, 0, false
+			}
+			origins[dst] = origins[src]
+		case bytecode.OpSETIV:
+			src := int(in.Operands[0])
+			sym := int(in.Operands[1])
+			if src >= nregs || sym >= len(irep.Syms) {
+				return nil, 0, false
+			}
+			origin := origins[src]
+			if origin < 0 || origin >= req {
+				return nil, 0, false
+			}
+			name := program.syms[sym]
+			merged := false
+			for j := range writes {
+				if writes[j].name == name {
+					writes[j].arg = uint8(origin)
+					merged = true
+					break
+				}
+			}
+			if !merged {
+				writes = append(writes, fastInitIvar{name: name, arg: uint8(origin)})
+			}
+		case bytecode.OpRETURN:
+			if i != len(ins)-1 {
+				return nil, 0, false
+			}
+			m.fastInitIvars = writes
+			m.fastInitReq = uint8(req)
+			m.fastInitKind = methodFastInitReady
+			return writes, req, true
+		default:
+			return nil, 0, false
+		}
+	}
+	return nil, 0, false
 }
 
 func (s *State) classEvalMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -2822,6 +3234,7 @@ func (s *State) classOp(ctx context.Context, outerValue, superValue Value, name 
 		if outer == s.ObjectClass {
 			s.ensureConstants()[name] = s.classValue(class)
 		}
+		s.constantGeneration++
 		if isClass && super != nil {
 			if _, err := s.call(ctx, s.classValue(super), "inherited", []Value{s.classValue(class)}, Nil, Nil); err != nil {
 				return Nil, err
@@ -2937,9 +3350,14 @@ func (s *State) classPrependMethod(ctx context.Context, self Value, args []Value
 }
 
 func (s *State) includeFeatures(base, module *Class, prepend bool) {
-	for name := range module.privateMethods {
-		base.ensurePrivateMethods()[name] = true
-		s.noteOperatorVisibility(name)
+	if len(module.privateMethods) > 0 {
+		for name := range module.privateMethods {
+			if !base.privateMethods[name] {
+				base.ensurePrivateMethods()[name] = true
+				s.noteOperatorVisibility(name)
+				s.methodGeneration++
+			}
+		}
 	}
 	if prepend {
 		for _, included := range base.included {
@@ -3796,8 +4214,30 @@ func identityEqual(left, right Value) bool {
 	}
 }
 
+// hashValueFast uses the cached fast-constant result for trivial hash
+// methods, falling back to a normal call otherwise.
+func (s *State) hashValueFast(ctx context.Context, value Value) (Value, error) {
+	if m, ok := s.classOf(value).lookup("hash"); ok {
+		if v, ok2 := s.fastConstantValue(m); ok2 {
+			return v, nil
+		}
+	}
+	return s.call(ctx, value, "hash", nil, Nil, Nil)
+}
+
+// eqlValue uses the cached fast-constant result for trivial eql? methods,
+// falling back to a normal call otherwise.
+func (s *State) eqlValue(ctx context.Context, key, stored Value) (Value, error) {
+	if m, ok := s.classOf(key).lookup("eql?"); ok {
+		if v, ok2 := s.fastConstantValue(m); ok2 {
+			return v, nil
+		}
+	}
+	return s.call(ctx, key, "eql?", []Value{stored}, Nil, Nil)
+}
+
 func (s *State) hashCode(ctx context.Context, value Value) (int64, error) {
-	result, err := s.call(ctx, value, "hash", nil, Nil, Nil)
+	result, err := s.hashValueFast(ctx, value)
 	if err != nil {
 		return 0, err
 	}
@@ -3875,7 +4315,7 @@ func (s *State) hashLookupObject(ctx context.Context, data *hashData, key Value)
 	for i := 0; i < limit && i < len(data.entries); i++ {
 		stored := data.entries[i].key
 		version = data.version
-		equal, err := s.call(ctx, key, "eql?", []Value{stored}, Nil, Nil)
+		equal, err := s.eqlValue(ctx, key, stored)
 		if err != nil {
 			return -1, false, err
 		}
@@ -4448,15 +4888,11 @@ func (s *State) duplicateClass(source *Class) *Class {
 	return duplicate
 }
 
-func copyObjectIvars(obj *Object) map[string]Value {
+func copyObjectIvars(obj *Object) []ivarEntry {
 	if len(obj.ivars) == 0 {
 		return nil
 	}
-	ivars := make(map[string]Value, len(obj.ivars))
-	for name, value := range obj.ivars {
-		ivars[name] = value
-	}
-	return ivars
+	return append([]ivarEntry(nil), obj.ivars...)
 }
 
 func (s *State) objectDupMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -4976,7 +5412,7 @@ func (s *State) captureBacktrace() []string {
 		// formatted file:line instead of building it on every exception.
 		frame := &s.frames[i]
 		if frame.lineText == "" || frame.lineTextFor != frame.line {
-			file := frame.file
+			file := frame.irep.Filename
 			if file == "" {
 				file = "unknown"
 			}
@@ -5404,6 +5840,22 @@ func (s *State) newVisibilityError(kind, name string, recv Value) Value {
 // methodVisibilityCouldFail reports whether visibilityErrorForMethod could
 // reject this send. The common case (a public method on a receiver different
 // from self) has empty private/protected tables on the method's owner.
+// methodVisibilityMightFail reports whether methodVisibilityCouldFail can
+// ever return true for m, independent of the receiver and caller values.
+func (s *State) methodVisibilityMightFail(m *method) bool {
+	if s.privateMethodCount == 0 && s.protectedCount == 0 {
+		return false
+	}
+	owner := m.owner
+	if owner == nil {
+		return true
+	}
+	if len(owner.privateMethods) != 0 {
+		return true
+	}
+	return s.protectedCount > 0 && len(owner.protectedMethods) != 0
+}
+
 func (s *State) methodVisibilityCouldFail(m *method, recv, self Value) bool {
 	if s.privateMethodCount == 0 && s.protectedCount == 0 {
 		return false

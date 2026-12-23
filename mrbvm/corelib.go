@@ -2915,6 +2915,11 @@ func (s *State) stringSliceMethod(ctx context.Context, self Value, args []Value,
 		}
 		if args[0].Kind() == KindInt {
 			index := int(args[0].Int())
+			// Fast path for ASCII single-byte characters: avoid UTF-8
+			// character counting and boundary scans on the hot path.
+			if index >= 0 && index < len(text) && text[index] < 0x80 {
+				return StringValue(text[index : index+1]), nil
+			}
 			count := stringCharCount(text)
 			if index < 0 {
 				index += count
@@ -4138,9 +4143,9 @@ func (s *State) objectInspectMethod(ctx context.Context, self Value, args []Valu
 		return StringValue(self.Inspect()), nil
 	}
 	names := make([]string, 0, len(self.obj.ivars))
-	for name := range self.obj.ivars {
-		if strings.HasPrefix(name, "@") {
-			names = append(names, name)
+	for _, iv := range self.obj.ivars {
+		if strings.HasPrefix(iv.name, "@") {
+			names = append(names, iv.name)
 		}
 	}
 	className := ""
@@ -4155,7 +4160,7 @@ func (s *State) objectInspectMethod(ctx context.Context, self Value, args []Valu
 		sort.Strings(names)
 		parts := make([]string, 0, len(names))
 		for _, name := range names {
-			value, ok := self.obj.ivars[name]
+			value, ok := self.obj.ivarOk(name)
 			if !ok {
 				continue
 			}

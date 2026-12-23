@@ -15,10 +15,19 @@ func (s *State) executeIrep(ctx context.Context, irep *Irep, self Value) (Value,
 	return s.executeFrame(ctx, irep, self, s.ObjectClass, nil, Nil, Nil, nil, "", nil, s.ObjectClass, nil, false)
 }
 
+const (
+	vmOpFusedBinary bytecode.Opcode = 200
+	vmOpSend0Move   bytecode.Opcode = 201
+	noFuseReg       uint32          = 0xffffffff
+)
+
 type sendCacheEntry struct {
-	class  *Class
-	method *method
-	gen    uint64
+	class     *Class
+	method    *method
+	gen       uint64
+	classRecv bool
+	visSafe   bool
+	visCheck  bool
 }
 
 // vmInstruction is a compact decoded instruction used by the interpreter
@@ -30,7 +39,17 @@ type vmInstruction struct {
 	Operands [3]uint32
 }
 
+type constCacheEntry struct {
+	cref        *Class
+	value       Value
+	gen         uint64
+	ancestryGen uint32
+}
+
 type irepProgram struct {
+	syms         []string
+	ivarAt       []int32
+	constCache   []constCacheEntry
 	instructions []vmInstruction
 	offsets      []int
 	lineAt       []int32
@@ -43,6 +62,7 @@ type irepProgram struct {
 }
 
 type callFrame struct {
+	irep        *Irep
 	file        string
 	line        int
 	method      string
@@ -56,7 +76,7 @@ type callFrame struct {
 	targetClass *Class
 	owner       *Class
 	args        []Value
-	inlineArgs  [2]Value
+	inlineArgs  [4]Value
 	inlineArgc  uint8
 	hasInlined  bool
 	kw          Value
@@ -78,6 +98,98 @@ type exceptionScope struct {
 	prev   Value
 	exitPC int
 	kind   uint8
+}
+
+// fuseMoveBinary folds operand-shuffling MOVE instructions immediately before
+// a binary arithmetic/comparison op into one pseudo-instruction.
+func fuseMoveBinary(instructions []vmInstruction, jumpAt []int32, hasCatch bool) {
+	if hasCatch || len(instructions) < 2 {
+		return
+	}
+	n := len(instructions)
+	target := make([]bool, n)
+	for _, t := range jumpAt {
+		if t > 0 && int(t) < n {
+			target[int(t)] = true
+		}
+	}
+	consumed := make([]bool, n)
+	for j := 1; j < n; j++ {
+		if consumed[j] {
+			continue
+		}
+		op := instructions[j].Op
+		switch op {
+		case bytecode.OpADD, bytecode.OpSUB, bytecode.OpMUL, bytecode.OpDIV,
+			bytecode.OpEQ, bytecode.OpLT, bytecode.OpLE, bytecode.OpGT, bytecode.OpGE:
+		default:
+			continue
+		}
+		a := instructions[j].Operands[0]
+		if j >= 2 && instructions[j-2].Op == bytecode.OpMOVE && instructions[j-1].Op == bytecode.OpMOVE &&
+			!consumed[j-2] && !consumed[j-1] && !target[j-1] && !target[j] {
+			m1, m2 := instructions[j-2], instructions[j-1]
+			d1, d2 := m1.Operands[0], m2.Operands[0]
+			var leftSrc, rightSrc uint32 = noFuseReg, noFuseReg
+			if d1 != d2 && (d1 == a || d1 == a+1) && (d2 == a || d2 == a+1) {
+				if d1 == a {
+					leftSrc = m1.Operands[1]
+					rightSrc = m2.Operands[1]
+				} else {
+					leftSrc = m2.Operands[1]
+					rightSrc = m1.Operands[1]
+				}
+				instructions[j-2] = vmInstruction{Op: vmOpFusedBinary, n: uint8(op), Operands: [3]uint32{a, leftSrc, rightSrc}}
+				instructions[j-1] = vmInstruction{Op: bytecode.OpNOP}
+				instructions[j] = vmInstruction{Op: bytecode.OpNOP}
+				consumed[j-2] = true
+				consumed[j-1] = true
+				consumed[j] = true
+				continue
+			}
+		}
+		if instructions[j-1].Op == bytecode.OpMOVE && !consumed[j-1] && !target[j] {
+			m := instructions[j-1]
+			d := m.Operands[0]
+			if d == a || d == a+1 {
+				var leftSrc, rightSrc uint32 = noFuseReg, noFuseReg
+				if d == a {
+					leftSrc = m.Operands[1]
+				} else {
+					rightSrc = m.Operands[1]
+				}
+				instructions[j-1] = vmInstruction{Op: vmOpFusedBinary, n: uint8(op), Operands: [3]uint32{a, leftSrc, rightSrc}}
+				instructions[j] = vmInstruction{Op: bytecode.OpNOP}
+				consumed[j-1] = true
+				consumed[j] = true
+			}
+		}
+	}
+}
+
+// fuseMoveSend0 folds a receiver MOVE immediately before SEND0.
+func fuseMoveSend0(instructions []vmInstruction, jumpAt []int32, fastCall []uint8, binaryOps []binaryOp, definedAfter []bool, hasCatch bool) {
+	if hasCatch || len(instructions) < 2 {
+		return
+	}
+	n := len(instructions)
+	target := make([]bool, n)
+	for _, t := range jumpAt {
+		if t > 0 && int(t) < n {
+			target[int(t)] = true
+		}
+	}
+	for j := 1; j < n; j++ {
+		in := instructions[j]
+		if in.Op != bytecode.OpSEND0 || fastCall[j] == 0 || binaryOps[j] != 0 || definedAfter[j] || target[j] {
+			continue
+		}
+		prev := instructions[j-1]
+		if prev.Op != bytecode.OpMOVE || prev.Operands[0] != in.Operands[0] {
+			continue
+		}
+		instructions[j-1] = vmInstruction{Op: vmOpSend0Move, Operands: [3]uint32{in.Operands[0], in.Operands[1], prev.Operands[1]}}
+	}
 }
 
 func (s *State) program(irep *Irep) (*irepProgram, error) {
@@ -130,6 +242,18 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 			return nil, fmt.Errorf("mrbvm: catch handler %d target %d is not an instruction boundary", i, handler.Target)
 		}
 	}
+	syms := make([]string, len(irep.Syms))
+	for i, name := range irep.Syms {
+		if interned, ok := s.symIntern[name]; ok {
+			syms[i] = interned
+		} else {
+			if s.symIntern == nil {
+				s.symIntern = make(map[string]string)
+			}
+			s.symIntern[name] = name
+			syms[i] = name
+		}
+	}
 	binaryOps := make([]binaryOp, len(instructions))
 	for i, in := range instructions {
 		if in.Op != bytecode.OpSEND && in.Op != bytecode.OpSSEND {
@@ -139,8 +263,8 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 		if argInfo&0x0f != 1 || (argInfo>>4)&0x0f != 0 {
 			continue
 		}
-		if sym := int(in.Operands[1]); sym < len(irep.Syms) {
-			binaryOps[i] = binaryOpForName(irep.Syms[sym])
+		if sym := int(in.Operands[1]); sym < len(syms) {
+			binaryOps[i] = binaryOpForName(syms[sym])
 		}
 	}
 	fastCall := make([]uint8, len(instructions))
@@ -149,18 +273,35 @@ func (s *State) program(irep *Irep) (*irepProgram, error) {
 		switch in.Op {
 		case bytecode.OpSEND, bytecode.OpSSEND, bytecode.OpSEND0, bytecode.OpSSEND0, bytecode.OpSENDB, bytecode.OpSSENDB:
 			sym := int(in.Operands[1])
-			if sym < len(irep.Syms) {
-				name := irep.Syms[sym]
+			if sym < len(syms) {
+				name := syms[sym]
 				if binaryOpsByName[name] == binNone && name != "==" && name != "===" && name != "<=>" && name != "nil?" && name != "!" && name != "-@" && name != "~" {
 					fastCall[i] = 1
 				}
 			}
-			if (in.Op == bytecode.OpSEND || in.Op == bytecode.OpSSEND || in.Op == bytecode.OpSEND0 || in.Op == bytecode.OpSSEND0) && definedCallAfter(instructions, i, int(in.Operands[0]), irep.Syms) {
+			if (in.Op == bytecode.OpSEND || in.Op == bytecode.OpSSEND || in.Op == bytecode.OpSEND0 || in.Op == bytecode.OpSSEND0) && definedCallAfter(instructions, i, int(in.Operands[0]), syms) {
 				definedAfter[i] = true
 			}
 		}
 	}
+	hasIvars := false
+	for i := range instructions {
+		op := instructions[i].Op
+		if op == bytecode.OpGETIV || op == bytecode.OpSETIV {
+			hasIvars = true
+			break
+		}
+	}
+	var ivarAt []int32
+	if hasIvars {
+		ivarAt = make([]int32, len(instructions))
+	}
+	fuseMoveBinary(instructions, jumpAt, len(irep.Catch) != 0)
+	fuseMoveSend0(instructions, jumpAt, fastCall, binaryOps, definedAfter, len(irep.Catch) != 0)
 	program := &irepProgram{
+		syms:         syms,
+		ivarAt:       ivarAt,
+		constCache:   make([]constCacheEntry, len(instructions)),
 		instructions: instructions,
 		offsets:      offsets,
 		lineAt:       lineAt,
@@ -189,6 +330,167 @@ func leaveFrame(s *State, entryException Value, regs []Value, env *environment, 
 	s.callDepth--
 }
 
+// cleanupFrame runs the deferred teardown of an executed frame. Keeping it as a
+// named method lets defer invoke it without allocating a closure over the
+// frame's locals.
+func (s *State) cleanupFrame(entryException Value, regs []Value, env *environment, pooled, strict bool) {
+	if env != nil && env.evalScope != nil {
+		captured := make(map[string]Value, len(env.names))
+		for index, name := range env.names {
+			if name != "" && index < len(regs) {
+				captured[name] = regs[index]
+			}
+		}
+		env.evalScope.captured = captured
+	}
+	if strict {
+		s.strictDepth--
+	}
+	leaveFrame(s, entryException, regs, env, pooled)
+}
+
+// fastGetterIvar reports the instance-variable name when m is a trivial
+// accessor whose whole body is ENTER; GETIV; RETURN. Such accessors can run
+// without allocating a frame or environment.
+func (s *State) fastGetterIvar(m *method) (string, bool) {
+	switch m.fastKind {
+	case methodFastGetter:
+		return m.fastIvar, true
+	case methodFastNone:
+		return "", false
+	}
+	m.fastKind = methodFastNone
+	if m.native != nil || m.body != nil || m.irep == nil || len(m.irep.Catch) != 0 {
+		return "", false
+	}
+	program, err := s.program(m.irep)
+	if err != nil || len(program.instructions) != 3 {
+		return "", false
+	}
+	enter := program.instructions[0]
+	get := program.instructions[1]
+	ret := program.instructions[2]
+	if enter.Op != bytecode.OpENTER || enter.Operands[0] != 0 ||
+		get.Op != bytecode.OpGETIV || int(get.Operands[1]) >= len(program.syms) ||
+		ret.Op != bytecode.OpRETURN || ret.Operands[0] != get.Operands[0] {
+		return "", false
+	}
+	m.fastKind = methodFastGetter
+	m.fastIvar = program.syms[get.Operands[1]]
+	return m.fastIvar, true
+}
+
+// fastSetterIvar reports the instance-variable name when m is a trivial
+// writer whose body only assigns its single argument to one ivar.
+func (s *State) fastSetterIvar(m *method) (string, bool) {
+	switch m.fastKind {
+	case methodFastSetter:
+		return m.fastIvar, true
+	case methodFastNone:
+		return "", false
+	case methodFastGetter:
+		return "", false
+	}
+	m.fastKind = methodFastNone
+	if m.native != nil || m.body != nil || m.irep == nil || len(m.irep.Catch) != 0 {
+		return "", false
+	}
+	program, err := s.program(m.irep)
+	if err != nil {
+		return "", false
+	}
+	ins := program.instructions
+	if len(ins) < 3 || len(ins) > 12 {
+		return "", false
+	}
+	enter := ins[0]
+	if enter.Op != bytecode.OpENTER || enter.Operands[0] != 1<<18 {
+		return "", false
+	}
+	nregs := int(m.irep.Nregs)
+	if nlocals := int(m.irep.Nlocals); nlocals > nregs {
+		nregs = nlocals
+	}
+	if nregs < 2 {
+		return "", false
+	}
+	origins := make([]int8, nregs)
+	origins[1] = 1
+	ivar := ""
+	sets := 0
+	for i := 1; i < len(ins)-1; i++ {
+		in := ins[i]
+		switch in.Op {
+		case bytecode.OpNOP:
+		case bytecode.OpMOVE:
+			dst, src := int(in.Operands[0]), int(in.Operands[1])
+			if dst >= nregs || src >= nregs {
+				return "", false
+			}
+			origins[dst] = origins[src]
+		case bytecode.OpSETIV:
+			src, sym := int(in.Operands[0]), int(in.Operands[1])
+			if src >= nregs || sym >= len(program.syms) || origins[src] != 1 {
+				return "", false
+			}
+			if sets == 0 {
+				ivar = program.syms[sym]
+			}
+			sets++
+		default:
+			return "", false
+		}
+	}
+	ret := ins[len(ins)-1]
+	if ret.Op != bytecode.OpRETURN || sets != 1 {
+		return "", false
+	}
+	r := int(ret.Operands[0])
+	if r >= nregs || origins[r] != 1 {
+		return "", false
+	}
+	m.fastKind = methodFastSetter
+	m.fastIvar = ivar
+	return ivar, true
+}
+
+// classSendVisibilitySafe reports whether privateCallError can be skipped for
+// a class-receiver call resolving to m. Visibility maps are only mutated on
+// methodGeneration bumps, so the answer can be cached in the send cache.
+func (s *State) classSendVisibilitySafe(class *Class, name string, m *method, fromClassClass bool) bool {
+	if s.privateMethodCount == 0 && s.protectedCount == 0 && s.classPrivateCount == 0 {
+		return true
+	}
+	if class.singletonOf != nil || class.isSingleton || attachedClass(class) != class {
+		return false
+	}
+	for _, current := range classAncestors(class) {
+		if current.privateClassMethods[name] && current.singletonOf == nil {
+			return false
+		}
+		if current.protectedClassMethods[name] {
+			return false
+		}
+	}
+	if class.privateClassMethods[name] {
+		return false
+	}
+	if !fromClassClass {
+		return true
+	}
+	// Class#new and friends live on ClassClass. After the class-method
+	// lookup misses, privateCallError falls through to instance-method
+	// visibility on the class object's class.
+	owner := m.owner
+	if owner == nil {
+		owner = s.ClassClass
+	}
+	if owner.privateMethods[name] || owner.protectedMethods[name] {
+		return false
+	}
+	return true
+}
+
 func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, targetClass *Class, args []Value, kw Value, block Value, capturedEnv *environment, mid string, owner *Class, cref *Class, program *irepProgram, strict bool) (Value, error) {
 	superStart := s.pendingSuperStart
 	s.pendingSuperStart = -1
@@ -207,6 +509,8 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			return Nil, err
 		}
 	}
+	syms := program.syms
+	ivarAt := program.ivarAt
 	instructions := program.instructions
 	offsets := program.offsets
 	nregs := int(irep.Nregs)
@@ -250,19 +554,22 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 	fastCall := program.fastCall
 	definedAfter := program.definedAfter
 	sendCache := program.sendCache
+	constCache := program.constCache
 	evalForward := s.pendingEvalForward
 	s.pendingEvalForward = nil
 	// The prologue consumes the keyword hash with OPKARG, so a forwarding
-	// super or an eval needs the entries as they arrived.
+	// super or an eval needs the entries as they arrived. Only clone when a
+	// frame can actually forward, which keeps the common call allocation-free.
 	kwSnapshot := kw
-	if data, ok := hashDataOf(kw); ok {
-		kwSnapshot = HashValue(append([]hashEntry(nil), data.entries...))
-	}
 	if evalForward != nil {
 		frameEnv.evalForward = evalForward
 		evalForward.frameEnv = frameEnv
+		if data, ok := hashDataOf(kw); ok {
+			kwSnapshot = HashValue(append([]hashEntry(nil), data.entries...))
+		}
 	}
-	frame := callFrame{file: irep.Filename, method: mid, env: frameEnv, cref: cref, superStart: superStart, superBase: superBase, self: self, targetClass: targetClass, owner: owner, kw: kwSnapshot, evalForward: evalForward}
+	frameEnv.kw = kwSnapshot
+	frame := callFrame{irep: irep, file: irep.Filename, method: mid, env: frameEnv, cref: cref, superStart: superStart, superBase: superBase, self: self, targetClass: targetClass, owner: owner, kw: kwSnapshot, evalForward: evalForward}
 	if len(args) <= len(frame.inlineArgs) {
 		copy(frame.inlineArgs[:], args)
 		frame.inlineArgc = uint8(len(args))
@@ -270,12 +577,12 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 	} else {
 		frame.args = append([]Value(nil), args...)
 	}
-	var evalFrame *evalScope
+	frameEnv.evalScope = nil
 	for i := len(s.evalScopes) - 1; i >= 0; i-- {
 		scope := s.evalScopes[i]
 		if scope.irep == irep && !scope.applied {
 			scope.applied = true
-			evalFrame = scope
+			frameEnv.evalScope = scope
 			for index, name := range irep.LocalNames {
 				if index < len(regs) {
 					if value, ok := scope.initial[name]; ok {
@@ -292,21 +599,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 	if strict {
 		s.strictDepth++
 	}
-	defer func() {
-		if evalFrame != nil {
-			captured := make(map[string]Value, len(irep.LocalNames))
-			for index, name := range irep.LocalNames {
-				if name != "" && index < len(regs) {
-					captured[name] = regs[index]
-				}
-			}
-			evalFrame.captured = captured
-		}
-		if strict {
-			s.strictDepth--
-		}
-		leaveFrame(s, entryException, regs, frameEnv, pooled)
-	}()
+	defer s.cleanupFrame(entryException, regs, frameEnv, pooled, strict)
 
 	// caught holds the signal that transferred control into an ensure or
 	// rescue handler. OP_EXCEPT turns it back into a register value.
@@ -424,10 +717,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				regs[a] = False
 				continue
 			}
-			regs[a] = BoolValue(hashHasKey(regs[keywordSlot], irep.Syms[in.Operands[1]]))
+			regs[a] = BoolValue(hashHasKey(regs[keywordSlot], syms[in.Operands[1]]))
 		case bytecode.OpKARG:
 			a := int(in.Operands[0])
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			value, ok := hashDeleteKey(regs[keywordSlot], name)
 			if !ok {
 				return Nil, fmt.Errorf("mrbvm: missing keyword: %s", name)
@@ -558,8 +851,8 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			pc += optional
 
 		case bytecode.OpALIAS:
-			a := irep.Syms[in.Operands[0]]
-			b := irep.Syms[in.Operands[1]]
+			a := syms[in.Operands[0]]
+			b := syms[in.Operands[1]]
 			if m, ok := targetClass.lookup(b); ok {
 				targetClass.ensureMethods()[a] = m
 				s.methodGeneration++
@@ -576,7 +869,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				continue
 			}
 		case bytecode.OpUNDEF:
-			name := irep.Syms[in.Operands[0]]
+			name := syms[in.Operands[0]]
 			if _, ok := targetClass.methods[name]; !ok {
 				if _, ok := targetClass.lookup(name); !ok {
 					sig := &unwindSignal{kind: unwindException, value: newException(s.NameErrorClass, "undefined method '"+name+"'")}
@@ -649,7 +942,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 
 		case bytecode.OpTDEF:
 			a := int(in.Operands[0])
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			childIndex := int(in.Operands[2])
 			if childIndex < 0 || childIndex >= len(irep.Reps) {
 				return Nil, fmt.Errorf("mrbvm: TDEF child irep %d out of range", childIndex)
@@ -728,7 +1021,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			regs[in.Operands[0]] = IntValue(int64(int32(raw)))
 
 		case bytecode.OpLOADSYM:
-			regs[in.Operands[0]] = SymbolValue(irep.Syms[in.Operands[1]])
+			regs[in.Operands[0]] = SymbolValue(syms[in.Operands[1]])
 		case bytecode.OpSYMBOL:
 			regs[in.Operands[0]] = SymbolValue(irep.Pool[in.Operands[1]].String)
 		case bytecode.OpINTERN:
@@ -758,7 +1051,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			regs[a] = StringValue(leftText + rightText)
 
 		case bytecode.OpGETGV:
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			if name == "$!" {
 				regs[in.Operands[0]] = s.currentException
 			} else {
@@ -768,7 +1061,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			s.definedSet = true
 			s.definedNil = regs[in.Operands[0]].IsNil()
 		case bytecode.OpSETGV:
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			if name == "$!" {
 				s.currentException = regs[in.Operands[0]]
 			} else if name == "$~" && !regs[in.Operands[0]].IsNil() {
@@ -790,10 +1083,11 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				s.globals[name] = regs[in.Operands[0]]
 			}
 		case bytecode.OpGETIV:
-			regs[in.Operands[0]] = self.obj.ivar(irep.Syms[in.Operands[1]])
+			value := self.obj.ivarCached(syms[in.Operands[1]], &ivarAt[pc])
+			regs[in.Operands[0]] = value
 			s.definedKind = "instance-variable"
 			s.definedSet = true
-			s.definedNil = regs[in.Operands[0]].IsNil()
+			s.definedNil = value.IsNil()
 		case bytecode.OpSETIV:
 			if self.obj != nil {
 				if _, isRange := self.obj.data.(*rangeData); isRange {
@@ -819,8 +1113,8 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					pc = np - 1
 					continue
 				}
+				self.obj.setIvarCached(syms[in.Operands[1]], regs[in.Operands[0]], &ivarAt[pc])
 			}
-			self.obj.setIvar(irep.Syms[in.Operands[1]], regs[in.Operands[0]])
 		case bytecode.OpOCLASS:
 			regs[in.Operands[0]] = s.classValue(s.ObjectClass)
 		case bytecode.OpGETCV:
@@ -828,7 +1122,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if varClass == nil {
 				varClass = targetClass
 			}
-			regs[in.Operands[0]] = lookupClassVar(classVarTarget(varClass), irep.Syms[in.Operands[1]])
+			regs[in.Operands[0]] = lookupClassVar(classVarTarget(varClass), syms[in.Operands[1]])
 			s.definedKind = "class variable"
 			s.definedSet = true
 			s.definedNil = regs[in.Operands[0]].IsNil()
@@ -837,7 +1131,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if varClass == nil {
 				varClass = targetClass
 			}
-			if err := s.setClassVar(classVarTarget(varClass), irep.Syms[in.Operands[1]], regs[in.Operands[0]]); err != nil {
+			if err := s.setClassVar(classVarTarget(varClass), syms[in.Operands[1]], regs[in.Operands[0]]); err != nil {
 				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
 					return Nil, fatal
@@ -849,7 +1143,13 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				continue
 			}
 		case bytecode.OpGETCONST:
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
+			cached := &constCache[pc]
+			if cached.gen == s.constantGeneration && cached.ancestryGen == s.ancestryGeneration && cached.cref == cref {
+				regs[in.Operands[0]] = cached.value
+				s.definedKind, s.definedSet, s.definedNil = "constant", true, false
+				continue
+			}
 			value, found := lookupLexicalConstant(cref, name)
 			if !found && cref != nil && cref.singletonOf != nil && !strict {
 				for _, current := range classAncestors(cref.singletonOf) {
@@ -861,7 +1161,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			if !found {
 				if owner, path, pending := findAutoloadLexical(cref, name); pending {
-					if definedNext(instructions, pc, irep.Syms) {
+					if definedNext(instructions, pc, syms) {
 						regs[in.Operands[0]] = Nil
 						s.definedKind, s.definedSet, s.definedNil = "constant", true, false
 						continue
@@ -891,9 +1191,10 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 			}
 			if found {
+				*cached = constCacheEntry{cref: cref, value: value, gen: s.constantGeneration, ancestryGen: s.ancestryGeneration}
 				regs[in.Operands[0]] = value
 				s.definedKind, s.definedSet, s.definedNil = "constant", true, false
-			} else if definedNext(instructions, pc, irep.Syms) {
+			} else if definedNext(instructions, pc, syms) {
 				regs[in.Operands[0]] = Nil
 				s.definedKind, s.definedSet, s.definedNil = "constant", true, true
 			} else if constAssignedSoon(instructions, pc, in.Operands[1]) {
@@ -939,7 +1240,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 
 		case bytecode.OpSETCONST:
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			constTarget := cref
 			if constTarget == nil {
 				constTarget = targetClass
@@ -953,6 +1254,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			constTarget.ensureConstants()[name] = regs[in.Operands[0]]
 			delete(constTarget.autoloads, name)
+			s.constantGeneration++
 			s.definedKind, s.definedSet, s.definedNil = "assignment", true, false
 		case bytecode.OpGETMCNST:
 			a := int(in.Operands[0])
@@ -960,9 +1262,9 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if !ok {
 				return Nil, fmt.Errorf("mrbvm: GETMCNST receiver is not a class")
 			}
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			if owner := constantOwner(class, name); owner != nil && owner.privateConstants[name] {
-				if definedNext(instructions, pc, irep.Syms) {
+				if definedNext(instructions, pc, syms) {
 					regs[a] = Nil
 					s.definedKind, s.definedSet, s.definedNil = "constant", true, true
 					continue
@@ -997,7 +1299,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			value, found := findConstantValue(class, name, true)
 			if !found {
 				if owner, path, pending := findAutoload(class, name, true); pending {
-					if definedNext(instructions, pc, irep.Syms) {
+					if definedNext(instructions, pc, syms) {
 						regs[a] = Nil
 						s.definedKind, s.definedSet, s.definedNil = "constant", true, false
 						continue
@@ -1017,7 +1319,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 			}
 			if !found {
-				if definedNext(instructions, pc, irep.Syms) {
+				if definedNext(instructions, pc, syms) {
 					regs[a] = Nil
 					s.definedKind, s.definedSet, s.definedNil = "constant", true, true
 					continue
@@ -1041,10 +1343,11 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if !ok {
 				return Nil, fmt.Errorf("mrbvm: SETMCNST receiver is not a class")
 			}
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			s.nameClassConstant(regs[a], class, name)
 			class.ensureConstants()[name] = regs[a]
 			delete(class.autoloads, name)
+			s.constantGeneration++
 			s.definedKind, s.definedSet, s.definedNil = "assignment", true, false
 
 		case bytecode.OpMODULE, bytecode.OpCLASS:
@@ -1064,7 +1367,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				}
 			}
 			outerWasNil := regs[a].IsNil()
-			value, err := s.classOp(ctx, outer, super, irep.Syms[in.Operands[1]], in.Op == bytecode.OpCLASS)
+			value, err := s.classOp(ctx, outer, super, syms[in.Operands[1]], in.Op == bytecode.OpCLASS)
 			if err != nil {
 				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
@@ -1129,7 +1432,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 
 		case bytecode.OpSDEF:
 			a := int(in.Operands[0])
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			childIndex := int(in.Operands[2])
 			if childIndex < 0 || childIndex >= len(irep.Reps) {
 				return Nil, fmt.Errorf("mrbvm: SDEF child irep %d out of range", childIndex)
@@ -1261,7 +1564,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			regs[a] = env.block
 		case bytecode.OpBLKCALL:
 			a := int(in.Operands[0])
-			if definedCallAfter(instructions, pc, a, irep.Syms) {
+			if definedCallAfter(instructions, pc, a, syms) {
 				s.definedKind, s.definedSet = "yield", true
 				s.definedNil = frameBlock.IsNil()
 				if s.definedNil {
@@ -1430,23 +1733,47 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				pc = np - 1
 				continue
 			}
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			if fastCall[pc] != 0 {
-				if _, isClass := s.asClass(recv); !isClass {
+				entry := &sendCache[pc]
+				var m *method
+				var isClassRecv bool
+				if class, isClass := s.asClass(recv); isClass {
+					isClassRecv = true
+					if entry.gen == s.methodGeneration && entry.classRecv && entry.class == class {
+						m = entry.method
+					} else if found, ok := class.lookupClassMethod(name); ok {
+						m = found
+						entry.class = class
+						entry.method = found
+						entry.gen = s.methodGeneration
+						entry.classRecv = true
+						entry.visSafe = s.classSendVisibilitySafe(class, name, found, false)
+					} else if found, ok := s.ClassClass.lookup(name); ok {
+						m = found
+						entry.class = class
+						entry.method = found
+						entry.gen = s.methodGeneration
+						entry.classRecv = true
+						entry.visSafe = s.classSendVisibilitySafe(class, name, found, true)
+					}
+				} else {
 					recvClass := s.classOf(recv)
-					entry := &sendCache[pc]
-					var m *method
-					if entry.gen == s.methodGeneration && entry.class == recvClass {
+					if entry.gen == s.methodGeneration && !entry.classRecv && entry.class == recvClass {
 						m = entry.method
 					} else if found, ok := recvClass.lookup(name); ok {
+						m = found
 						entry.class = recvClass
 						entry.method = found
 						entry.gen = s.methodGeneration
-						m = found
+						entry.classRecv = false
+						entry.visCheck = s.methodVisibilityMightFail(found)
 					}
-					if m != nil {
-						if s.methodVisibilityCouldFail(m, recv, self) {
-							if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+				}
+				if m != nil {
+					if isClassRecv {
+						if !entry.visSafe && (s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0) {
+							if err := s.privateCallError(recv, self, name); err != nil {
 								np, rv, done, fatal := dispatch(err, offsets[pc])
 								if fatal != nil {
 									return Nil, fatal
@@ -1458,18 +1785,8 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 								continue
 							}
 						}
-						if line := lineAt[pc]; line != 0 {
-							s.frames[len(s.frames)-1].line = int(line)
-						}
-						var result Value
-						var err error
-						if m.native != nil {
-							result, err = m.native(ctx, recv, args, kw, block)
-						} else {
-							result, err = s.invokeIrep(ctx, m, recv, args, kw, block)
-						}
-						s.releaseValues(args)
-						if err != nil {
+					} else if entry.visCheck && s.methodVisibilityCouldFail(m, recv, self) {
+						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
 							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
@@ -1480,11 +1797,33 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 							pc = np - 1
 							continue
 						}
-						regs[in.Operands[0]] = result
+					}
+					if line := lineAt[pc]; line != 0 {
+						s.frames[len(s.frames)-1].line = int(line)
+					}
+					var result Value
+					var err error
+					if m.native != nil {
+						result, err = m.native(ctx, recv, args, kw, block)
+					} else {
+						result, err = s.invokeIrep(ctx, m, recv, args, kw, block)
+					}
+					s.releaseValues(args)
+					if err != nil {
+						np, rv, done, fatal := dispatch(err, offsets[pc])
+						if fatal != nil {
+							return Nil, fatal
+						}
+						if done {
+							return rv, nil
+						}
+						pc = np - 1
 						continue
 					}
-					// method_missing: fall through to slow path
+					regs[in.Operands[0]] = result
+					continue
 				}
+				// method_missing: fall through to slow path
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, name); err != nil {
@@ -1563,7 +1902,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 
 		case bytecode.OpSUPER:
 			a := int(in.Operands[0])
-			if definedCallAfter(instructions, pc, a, irep.Syms) {
+			if definedCallAfter(instructions, pc, a, syms) {
 				found := s.superMethodExists(self, owner, mid, superStart, superBase)
 				if found {
 					s.definedKind = "super"
@@ -1726,6 +2065,68 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			}
 			regs[a] = result
 
+		case vmOpSend0Move:
+			a := int(in.Operands[0])
+			recv := regs[in.Operands[2]]
+			regs[a] = recv
+			entry := &sendCache[pc]
+			if recv.Kind() == KindObject && recv.obj != nil && recv.obj.singleton == nil {
+				if _, isClassObject := recv.obj.data.(*Class); !isClassObject && recv.obj.class != nil {
+					var m *method
+					if entry.gen == s.methodGeneration && !entry.classRecv && entry.class == recv.obj.class {
+						m = entry.method
+					} else if found, ok := recv.obj.class.lookup(syms[in.Operands[1]]); ok {
+						m = found
+						entry.class = recv.obj.class
+						entry.method = found
+						entry.gen = s.methodGeneration
+						entry.classRecv = false
+						entry.visCheck = s.methodVisibilityMightFail(found)
+					}
+					if m != nil && !entry.visCheck {
+						ivarName := ""
+						okGetter := false
+						if m.fastKind == methodFastGetter {
+							ivarName, okGetter = m.fastIvar, true
+						} else if m.fastKind == methodFastUnknown {
+							ivarName, okGetter = s.fastGetterIvar(m)
+						}
+						if okGetter {
+							obj := recv.obj
+							idx := int(m.fastIvarIndex) - 1
+							var value Value
+							if idx >= 0 && idx < len(obj.ivars) && obj.ivars[idx].name == ivarName {
+								value = obj.ivars[idx].value
+							} else {
+								for i := range obj.ivars {
+									if obj.ivars[i].name == ivarName {
+										m.fastIvarIndex = int32(i + 1)
+										value = obj.ivars[i].value
+										break
+									}
+								}
+							}
+							regs[a] = value
+							s.definedKind = "instance-variable"
+							s.definedSet = true
+							s.definedNil = value.IsNil()
+							pc++
+							continue
+						}
+						if value, ok := s.fastConstantValue(m); ok {
+							regs[a] = value
+							pc++
+							continue
+						}
+						if m.fastKind == methodFastConstant {
+							regs[a] = m.fastValue
+							pc++
+							continue
+						}
+					}
+				}
+			}
+
 		case bytecode.OpSEND0, bytecode.OpSSEND0:
 			a := int(in.Operands[0])
 			recv := self
@@ -1733,7 +2134,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				recv = regs[a]
 			}
 			if definedAfter[pc] {
-				name := irep.Syms[in.Operands[1]]
+				name := syms[in.Operands[1]]
 				s.definedKind, s.definedSet = "method", true
 				s.definedNil = !s.methodDefinedFor(recv, name)
 				if s.definedNil {
@@ -1743,22 +2144,54 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				continue
 			}
 			if fastCall[pc] != 0 {
-				name := irep.Syms[in.Operands[1]]
-				if _, isClass := s.asClass(recv); !isClass {
-					recvClass := s.classOf(recv)
-					entry := &sendCache[pc]
-					var m *method
-					if entry.gen == s.methodGeneration && entry.class == recvClass {
+				name := syms[in.Operands[1]]
+				entry := &sendCache[pc]
+				var m *method
+				var isClassRecv bool
+				if entry.gen == s.methodGeneration && !entry.classRecv && entry.class != nil &&
+					recv.Kind() == KindObject && recv.obj != nil && recv.obj.singleton == nil && recv.obj.class == entry.class {
+					if _, isClassObject := recv.obj.data.(*Class); !isClassObject {
 						m = entry.method
-					} else if found, ok := recvClass.lookup(name); ok {
-						entry.class = recvClass
-						entry.method = found
-						entry.gen = s.methodGeneration
-						m = found
 					}
-					if m != nil {
-						if s.methodVisibilityCouldFail(m, recv, self) {
-							if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+				}
+				if m == nil {
+					if class, isClass := s.asClass(recv); isClass {
+						isClassRecv = true
+						if entry.gen == s.methodGeneration && entry.classRecv && entry.class == class {
+							m = entry.method
+						} else if found, ok := class.lookupClassMethod(name); ok {
+							m = found
+							entry.class = class
+							entry.method = found
+							entry.gen = s.methodGeneration
+							entry.classRecv = true
+							entry.visSafe = s.classSendVisibilitySafe(class, name, found, false)
+						} else if found, ok := s.ClassClass.lookup(name); ok {
+							m = found
+							entry.class = class
+							entry.method = found
+							entry.gen = s.methodGeneration
+							entry.classRecv = true
+							entry.visSafe = s.classSendVisibilitySafe(class, name, found, true)
+						}
+					} else {
+						recvClass := s.classOf(recv)
+						if entry.gen == s.methodGeneration && !entry.classRecv && entry.class == recvClass {
+							m = entry.method
+						} else if found, ok := recvClass.lookup(name); ok {
+							m = found
+							entry.class = recvClass
+							entry.method = found
+							entry.gen = s.methodGeneration
+							entry.classRecv = false
+							entry.visCheck = s.methodVisibilityMightFail(found)
+						}
+					}
+				}
+				if m != nil {
+					if isClassRecv {
+						if !entry.visSafe && (s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0) {
+							if err := s.privateCallError(recv, self, name); err != nil {
 								np, rv, done, fatal := dispatch(err, offsets[pc])
 								if fatal != nil {
 									return Nil, fatal
@@ -1770,17 +2203,8 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 								continue
 							}
 						}
-						if line := lineAt[pc]; line != 0 {
-							s.frames[len(s.frames)-1].line = int(line)
-						}
-						var result Value
-						var err error
-						if m.native != nil {
-							result, err = m.native(ctx, recv, nil, Nil, Nil)
-						} else {
-							result, err = s.invokeIrep(ctx, m, recv, nil, Nil, Nil)
-						}
-						if err != nil {
+					} else if entry.visCheck && s.methodVisibilityCouldFail(m, recv, self) {
+						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
 							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
@@ -1791,13 +2215,79 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 							pc = np - 1
 							continue
 						}
-						regs[in.Operands[0]] = result
+					}
+					if m == s.classNewMethodMethod {
+						if class, isClass := s.asClass(recv); isClass && s.classifyNew(class) == newKindObject {
+							initMethod := s.cachedInitMethod(class)
+							if initMethod == nil {
+								regs[in.Operands[0]] = newPlainObject(class, class.initIvarHint)
+								continue
+							}
+							if writes, req, ok := s.fastInitFor(initMethod); ok && req == 0 {
+								instance := newPlainObject(class, class.initIvarHint)
+								for i := range writes {
+									instance.obj.ivars = append(instance.obj.ivars, ivarEntry{name: writes[i].name, value: Nil})
+								}
+								regs[in.Operands[0]] = instance
+								continue
+							}
+						}
+					}
+					if m.fastKind == methodFastGetter && recv.obj != nil {
+						value := recv.obj.ivarCached(m.fastIvar, &m.fastIvarIndex)
+						regs[in.Operands[0]] = value
+						s.definedKind = "instance-variable"
+						s.definedSet = true
+						s.definedNil = value.IsNil()
 						continue
 					}
+					if m.fastKind == methodFastUnknown {
+						if ivarName, ok := s.fastGetterIvar(m); ok && recv.obj != nil {
+							value := recv.obj.ivarCached(ivarName, &m.fastIvarIndex)
+							regs[in.Operands[0]] = value
+							s.definedKind = "instance-variable"
+							s.definedSet = true
+							s.definedNil = value.IsNil()
+							continue
+						}
+					}
+					if m.fastKind == methodFastConstant {
+						regs[in.Operands[0]] = m.fastValue
+						continue
+					}
+					if m.fastKind == methodFastUnknown || m.fastKind == methodFastNone {
+						if value, ok := s.fastConstantValue(m); ok {
+							regs[in.Operands[0]] = value
+							continue
+						}
+					}
+					if line := lineAt[pc]; line != 0 {
+						s.frames[len(s.frames)-1].line = int(line)
+					}
+					var result Value
+					var err error
+					if m.native != nil {
+						result, err = m.native(ctx, recv, nil, Nil, Nil)
+					} else {
+						result, err = s.invokeIrep(ctx, m, recv, nil, Nil, Nil)
+					}
+					if err != nil {
+						np, rv, done, fatal := dispatch(err, offsets[pc])
+						if fatal != nil {
+							return Nil, fatal
+						}
+						if done {
+							return rv, nil
+						}
+						pc = np - 1
+						continue
+					}
+					regs[in.Operands[0]] = result
+					continue
 				}
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
-				if err := s.privateCallError(recv, self, irep.Syms[in.Operands[1]]); err != nil {
+				if err := s.privateCallError(recv, self, syms[in.Operands[1]]); err != nil {
 					np, rv, done, fatal := dispatch(err, offsets[pc])
 					if fatal != nil {
 						return Nil, fatal
@@ -1812,7 +2302,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if line := lineAt[pc]; line != 0 {
 				s.frames[len(s.frames)-1].line = int(line)
 			}
-			result, err := s.call(ctx, recv, irep.Syms[in.Operands[1]], nil, Nil, Nil)
+			result, err := s.call(ctx, recv, syms[in.Operands[1]], nil, Nil, Nil)
 			if err != nil {
 				np, rv, done, fatal := dispatch(err, offsets[pc])
 				if fatal != nil {
@@ -1833,7 +2323,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				recv = regs[a]
 			}
 			if definedAfter[pc] {
-				name := irep.Syms[in.Operands[1]]
+				name := syms[in.Operands[1]]
 				s.definedKind, s.definedSet = "method", true
 				s.definedNil = !s.methodDefinedFor(recv, name)
 				if s.definedNil {
@@ -1900,23 +2390,47 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 					continue
 				}
 			}
-			name := irep.Syms[in.Operands[1]]
+			name := syms[in.Operands[1]]
 			if fastCall[pc] != 0 {
-				if _, isClass := s.asClass(recv); !isClass {
+				entry := &sendCache[pc]
+				var m *method
+				var isClassRecv bool
+				if class, isClass := s.asClass(recv); isClass {
+					isClassRecv = true
+					if entry.gen == s.methodGeneration && entry.classRecv && entry.class == class {
+						m = entry.method
+					} else if found, ok := class.lookupClassMethod(name); ok {
+						m = found
+						entry.class = class
+						entry.method = found
+						entry.gen = s.methodGeneration
+						entry.classRecv = true
+						entry.visSafe = s.classSendVisibilitySafe(class, name, found, false)
+					} else if found, ok := s.ClassClass.lookup(name); ok {
+						m = found
+						entry.class = class
+						entry.method = found
+						entry.gen = s.methodGeneration
+						entry.classRecv = true
+						entry.visSafe = s.classSendVisibilitySafe(class, name, found, true)
+					}
+				} else {
 					recvClass := s.classOf(recv)
-					entry := &sendCache[pc]
-					var m *method
-					if entry.gen == s.methodGeneration && entry.class == recvClass {
+					if entry.gen == s.methodGeneration && !entry.classRecv && entry.class == recvClass {
 						m = entry.method
 					} else if found, ok := recvClass.lookup(name); ok {
+						m = found
 						entry.class = recvClass
 						entry.method = found
 						entry.gen = s.methodGeneration
-						m = found
+						entry.classRecv = false
+						entry.visCheck = s.methodVisibilityMightFail(found)
 					}
-					if m != nil {
-						if s.methodVisibilityCouldFail(m, recv, self) {
-							if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
+				}
+				if m != nil {
+					if isClassRecv {
+						if !entry.visSafe && (s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0) {
+							if err := s.privateCallError(recv, self, name); err != nil {
 								np, rv, done, fatal := dispatch(err, offsets[pc])
 								if fatal != nil {
 									return Nil, fatal
@@ -1928,18 +2442,8 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 								continue
 							}
 						}
-						if line := lineAt[pc]; line != 0 {
-							s.frames[len(s.frames)-1].line = int(line)
-						}
-						var result Value
-						var err error
-						if m.native != nil {
-							result, err = m.native(ctx, recv, args, kw, block)
-						} else {
-							result, err = s.invokeIrep(ctx, m, recv, args, kw, block)
-						}
-						s.releaseValues(args)
-						if err != nil {
+					} else if entry.visCheck && s.methodVisibilityCouldFail(m, recv, self) {
+						if err := s.visibilityErrorForMethod(m, recv, self, name); err != nil {
 							np, rv, done, fatal := dispatch(err, offsets[pc])
 							if fatal != nil {
 								return Nil, fatal
@@ -1950,11 +2454,68 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 							pc = np - 1
 							continue
 						}
-						regs[in.Operands[0]] = result
+					}
+					if m == s.classNewMethodMethod && kw.IsNil() && block.IsNil() {
+						if class, isClass := s.asClass(recv); isClass && s.classifyNew(class) == newKindObject {
+							initMethod := s.cachedInitMethod(class)
+							if initMethod == nil {
+								regs[in.Operands[0]] = newPlainObject(class, class.initIvarHint)
+								s.releaseValues(args)
+								continue
+							}
+							if writes, req, ok := s.fastInitFor(initMethod); ok && len(args) == req {
+								instance := newPlainObject(class, class.initIvarHint)
+								for i := range writes {
+									instance.obj.ivars = append(instance.obj.ivars, ivarEntry{name: writes[i].name, value: args[writes[i].arg]})
+								}
+								regs[in.Operands[0]] = instance
+								s.releaseValues(args)
+								continue
+							}
+						}
+					}
+					if len(args) == 1 && recv.obj != nil && !recv.obj.frozen &&
+						(m.fastKind == methodFastSetter || m.fastKind == methodFastUnknown) {
+						ivarName := m.fastIvar
+						ok := m.fastKind == methodFastSetter
+						if !ok {
+							ivarName, ok = s.fastSetterIvar(m)
+						}
+						if ok {
+							if _, isRange := recv.obj.data.(*rangeData); !isRange {
+								recv.obj.setIvarCached(ivarName, args[0], &m.fastIvarIndex)
+								regs[in.Operands[0]] = args[0]
+								s.releaseValues(args)
+								continue
+							}
+						}
+					}
+					if line := lineAt[pc]; line != 0 {
+						s.frames[len(s.frames)-1].line = int(line)
+					}
+					var result Value
+					var err error
+					if m.native != nil {
+						result, err = m.native(ctx, recv, args, kw, block)
+					} else {
+						result, err = s.invokeIrep(ctx, m, recv, args, kw, block)
+					}
+					s.releaseValues(args)
+					if err != nil {
+						np, rv, done, fatal := dispatch(err, offsets[pc])
+						if fatal != nil {
+							return Nil, fatal
+						}
+						if done {
+							return rv, nil
+						}
+						pc = np - 1
 						continue
 					}
-					// method_missing: fall through to slow path
+					regs[in.Operands[0]] = result
+					continue
 				}
+				// method_missing: fall through to slow path
 			}
 			if s.privateMethodCount > 0 || s.protectedCount > 0 || s.classPrivateCount > 0 {
 				if err := s.privateCallError(recv, self, name); err != nil {
@@ -2031,123 +2592,314 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				pc = int(target) - 1
 			}
 
-		case bytecode.OpADD, bytecode.OpSUB, bytecode.OpMUL, bytecode.OpDIV,
-			bytecode.OpEQ, bytecode.OpLT, bytecode.OpLE, bytecode.OpGT, bytecode.OpGE:
+		case vmOpFusedBinary:
 			a := int(in.Operands[0])
-			if in.Op == bytecode.OpEQ && s.builtinIdentityEqual(regs[a], regs[a+1]) {
-				regs[a] = True
-				continue
+			skip := 1
+			if x := in.Operands[1]; x != noFuseReg {
+				regs[a] = regs[x]
 			}
-			if s.bopRedefined {
-				result, err := s.call(ctx, regs[a], bytecodeArithName(in.Op), []Value{regs[a+1]}, Nil, Nil)
-				if err != nil {
-					np, rv, done, fatal := dispatch(err, offsets[pc])
-					if fatal != nil {
-						return Nil, fatal
-					}
-					if done {
-						return rv, nil
-					}
-					pc = np - 1
-					continue
-				}
-				regs[a] = result
-				continue
+			if y := in.Operands[2]; y != noFuseReg {
+				regs[a+1] = regs[y]
+			}
+			if in.Operands[1] != noFuseReg && in.Operands[2] != noFuseReg {
+				skip = 2
 			}
 			left := regs[a]
 			right := regs[a+1]
-			needDispatch := false
-			if _, isString := stringPayload(left); isString {
-				if in.Op == bytecode.OpADD {
-					leftClass := s.classOf(left)
-					if leftClass != s.stringPlusClass || s.stringPlusGen != s.methodGeneration {
-						m, ok := leftClass.lookup("+")
-						s.stringPlusClass = leftClass
-						s.stringPlusOK = ok && m == s.stringPlusBuiltin
-						s.stringPlusGen = s.methodGeneration
+			op := bytecode.Opcode(in.n)
+			if !s.bopRedefined {
+				if left.Kind() == KindInt && right.Kind() == KindInt {
+					l, r := left.Int(), right.Int()
+					switch op {
+					case bytecode.OpADD:
+						if sum, ok := addInt64(l, r); ok {
+							regs[a] = IntValue(sum)
+							pc += skip
+							continue
+						}
+					case bytecode.OpSUB:
+						if diff, ok := subInt64(l, r); ok {
+							regs[a] = IntValue(diff)
+							pc += skip
+							continue
+						}
+					case bytecode.OpMUL:
+						if product, ok := mulInt64(l, r); ok {
+							regs[a] = IntValue(product)
+							pc += skip
+							continue
+						}
+					case bytecode.OpDIV:
+						if r != 0 && !(l == math.MinInt64 && r == -1) {
+							regs[a] = IntValue(floorDiv(l, r))
+							pc += skip
+							continue
+						}
+					case bytecode.OpEQ:
+						regs[a] = BoolValue(l == r)
+						pc += skip
+						continue
+					case bytecode.OpLT:
+						regs[a] = BoolValue(l < r)
+						pc += skip
+						continue
+					case bytecode.OpLE:
+						regs[a] = BoolValue(l <= r)
+						pc += skip
+						continue
+					case bytecode.OpGT:
+						regs[a] = BoolValue(l > r)
+						pc += skip
+						continue
+					case bytecode.OpGE:
+						regs[a] = BoolValue(l >= r)
+						pc += skip
+						continue
 					}
-					if !s.stringPlusOK {
-						needDispatch = true
-					}
-				} else if in.Op == bytecode.OpEQ {
-					if m, ok := s.classOf(left).lookup("=="); ok && m != s.objectEqBuiltin {
-						needDispatch = true
+				} else if left.Kind() == KindFloat && right.Kind() == KindFloat {
+					l, r := left.Float(), right.Float()
+					switch op {
+					case bytecode.OpADD:
+						regs[a] = FloatValue(l + r)
+						pc += skip
+						continue
+					case bytecode.OpSUB:
+						regs[a] = FloatValue(l - r)
+						pc += skip
+						continue
+					case bytecode.OpMUL:
+						regs[a] = FloatValue(l * r)
+						pc += skip
+						continue
+					case bytecode.OpDIV:
+						regs[a] = FloatValue(l / r)
+						pc += skip
+						continue
+					case bytecode.OpEQ:
+						regs[a] = BoolValue(l == r)
+						pc += skip
+						continue
+					case bytecode.OpLT:
+						regs[a] = BoolValue(l < r)
+						pc += skip
+						continue
+					case bytecode.OpLE:
+						regs[a] = BoolValue(l <= r)
+						pc += skip
+						continue
+					case bytecode.OpGT:
+						regs[a] = BoolValue(l > r)
+						pc += skip
+						continue
+					case bytecode.OpGE:
+						regs[a] = BoolValue(l >= r)
+						pc += skip
+						continue
 					}
 				}
-			}
-			if needDispatch {
-				result, err := s.call(ctx, left, bytecodeArithName(in.Op), []Value{right}, Nil, Nil)
-				if err != nil {
-					np, rv, done, fatal := dispatch(err, offsets[pc])
-					if fatal != nil {
-						return Nil, fatal
-					}
-					if done {
-						return rv, nil
-					}
-					pc = np - 1
+				if op == bytecode.OpEQ && s.builtinIdentityEqual(left, right) {
+					regs[a] = True
+					pc += skip
 					continue
 				}
-				regs[a] = result
+				needDispatch := false
+				if (op == bytecode.OpADD || op == bytecode.OpEQ) && left.Kind() == KindString {
+					if op == bytecode.OpADD {
+						leftClass := s.classOf(left)
+						if leftClass != s.stringPlusClass || s.stringPlusGen != s.methodGeneration {
+							m, ok := leftClass.lookup("+")
+							s.stringPlusClass = leftClass
+							s.stringPlusOK = ok && m == s.stringPlusBuiltin
+							s.stringPlusGen = s.methodGeneration
+						}
+						if !s.stringPlusOK {
+							needDispatch = true
+						}
+					} else if m, ok := s.classOf(left).lookup("=="); ok && m != s.objectEqBuiltin {
+						needDispatch = true
+					}
+				}
+				if needDispatch {
+					result, err := s.call(ctx, left, bytecodeArithName(op), []Value{right}, Nil, Nil)
+					if err != nil {
+						np, rv, done, fatal := dispatch(err, offsets[pc+skip])
+						if fatal != nil {
+							return Nil, fatal
+						}
+						if done {
+							return rv, nil
+						}
+						pc = np - 1
+						continue
+					}
+					regs[a] = result
+					pc += skip
+					continue
+				}
+				value, ok := binaryValueOp(left, bytecodeArithOp(op), right)
+				if ok {
+					regs[a] = value
+					pc += skip
+					continue
+				}
+			} else if op == bytecode.OpEQ && s.builtinIdentityEqual(left, right) {
+				regs[a] = True
+				pc += skip
 				continue
 			}
-			if left.Kind() == KindInt && right.Kind() == KindInt {
-				l, r := left.Int(), right.Int()
-				switch in.Op {
-				case bytecode.OpADD:
-					if sum, ok := addInt64(l, r); ok {
-						regs[a] = IntValue(sum)
+			result, err := s.call(ctx, left, bytecodeArithName(op), []Value{right}, Nil, Nil)
+			if err != nil {
+				np, rv, done, fatal := dispatch(err, offsets[pc+skip])
+				if fatal != nil {
+					return Nil, fatal
+				}
+				if done {
+					return rv, nil
+				}
+				pc = np - 1
+				continue
+			}
+			regs[a] = result
+			pc += skip
+
+		case bytecode.OpADD, bytecode.OpSUB, bytecode.OpMUL, bytecode.OpDIV,
+			bytecode.OpEQ, bytecode.OpLT, bytecode.OpLE, bytecode.OpGT, bytecode.OpGE:
+			a := int(in.Operands[0])
+			left := regs[a]
+			right := regs[a+1]
+			if !s.bopRedefined {
+				if left.Kind() == KindInt && right.Kind() == KindInt {
+					l, r := left.Int(), right.Int()
+					switch in.Op {
+					case bytecode.OpADD:
+						if sum, ok := addInt64(l, r); ok {
+							regs[a] = IntValue(sum)
+							continue
+						}
+					case bytecode.OpSUB:
+						if diff, ok := subInt64(l, r); ok {
+							regs[a] = IntValue(diff)
+							continue
+						}
+					case bytecode.OpMUL:
+						if product, ok := mulInt64(l, r); ok {
+							regs[a] = IntValue(product)
+							continue
+						}
+					case bytecode.OpDIV:
+						if r != 0 && !(l == math.MinInt64 && r == -1) {
+							regs[a] = IntValue(floorDiv(l, r))
+							continue
+						}
+					case bytecode.OpEQ:
+						regs[a] = BoolValue(l == r)
+						continue
+					case bytecode.OpLT:
+						regs[a] = BoolValue(l < r)
+						continue
+					case bytecode.OpLE:
+						regs[a] = BoolValue(l <= r)
+						continue
+					case bytecode.OpGT:
+						regs[a] = BoolValue(l > r)
+						continue
+					case bytecode.OpGE:
+						regs[a] = BoolValue(l >= r)
 						continue
 					}
-				case bytecode.OpSUB:
-					if diff, ok := subInt64(l, r); ok {
-						regs[a] = IntValue(diff)
+				} else if left.Kind() == KindFloat && right.Kind() == KindFloat {
+					l, r := left.Float(), right.Float()
+					switch in.Op {
+					case bytecode.OpADD:
+						regs[a] = FloatValue(l + r)
+						continue
+					case bytecode.OpSUB:
+						regs[a] = FloatValue(l - r)
+						continue
+					case bytecode.OpMUL:
+						regs[a] = FloatValue(l * r)
+						continue
+					case bytecode.OpDIV:
+						regs[a] = FloatValue(l / r)
+						continue
+					case bytecode.OpEQ:
+						regs[a] = BoolValue(l == r)
+						continue
+					case bytecode.OpLT:
+						regs[a] = BoolValue(l < r)
+						continue
+					case bytecode.OpLE:
+						regs[a] = BoolValue(l <= r)
+						continue
+					case bytecode.OpGT:
+						regs[a] = BoolValue(l > r)
+						continue
+					case bytecode.OpGE:
+						regs[a] = BoolValue(l >= r)
 						continue
 					}
-				case bytecode.OpMUL:
-					if product, ok := mulInt64(l, r); ok {
-						regs[a] = IntValue(product)
+				}
+				if in.Op == bytecode.OpEQ && s.builtinIdentityEqual(left, right) {
+					regs[a] = True
+					continue
+				}
+				needDispatch := false
+				if (in.Op == bytecode.OpADD || in.Op == bytecode.OpEQ) && left.Kind() == KindString {
+					if in.Op == bytecode.OpADD {
+						leftClass := s.classOf(left)
+						if leftClass != s.stringPlusClass || s.stringPlusGen != s.methodGeneration {
+							m, ok := leftClass.lookup("+")
+							s.stringPlusClass = leftClass
+							s.stringPlusOK = ok && m == s.stringPlusBuiltin
+							s.stringPlusGen = s.methodGeneration
+						}
+						if !s.stringPlusOK {
+							needDispatch = true
+						}
+					} else if m, ok := s.classOf(left).lookup("=="); ok && m != s.objectEqBuiltin {
+						needDispatch = true
+					}
+				}
+				if needDispatch {
+					result, err := s.call(ctx, left, bytecodeArithName(in.Op), []Value{right}, Nil, Nil)
+					if err != nil {
+						np, rv, done, fatal := dispatch(err, offsets[pc])
+						if fatal != nil {
+							return Nil, fatal
+						}
+						if done {
+							return rv, nil
+						}
+						pc = np - 1
 						continue
 					}
-				case bytecode.OpDIV:
-					if r != 0 && !(l == math.MinInt64 && r == -1) {
-						regs[a] = IntValue(floorDiv(l, r))
-						continue
-					}
-				case bytecode.OpEQ:
-					regs[a] = BoolValue(l == r)
+					regs[a] = result
 					continue
-				case bytecode.OpLT:
-					regs[a] = BoolValue(l < r)
+				}
+				value, ok := binaryValueOp(left, bytecodeArithOp(in.Op), right)
+				if ok {
+					regs[a] = value
 					continue
-				case bytecode.OpLE:
-					regs[a] = BoolValue(l <= r)
-					continue
-				case bytecode.OpGT:
-					regs[a] = BoolValue(l > r)
-					continue
-				case bytecode.OpGE:
-					regs[a] = BoolValue(l >= r)
+				}
+			} else {
+				if in.Op == bytecode.OpEQ && s.builtinIdentityEqual(left, right) {
+					regs[a] = True
 					continue
 				}
 			}
-			value, ok := binaryValueOp(left, bytecodeArithOp(in.Op), right)
-			if !ok {
-				result, err := s.call(ctx, left, bytecodeArithName(in.Op), []Value{regs[in.Operands[0]+1]}, Nil, Nil)
-				if err != nil {
-					np, rv, done, fatal := dispatch(err, offsets[pc])
-					if fatal != nil {
-						return Nil, fatal
-					}
-					if done {
-						return rv, nil
-					}
-					pc = np - 1
-					continue
+			result, err := s.call(ctx, left, bytecodeArithName(in.Op), []Value{right}, Nil, Nil)
+			if err != nil {
+				np, rv, done, fatal := dispatch(err, offsets[pc])
+				if fatal != nil {
+					return Nil, fatal
 				}
-				value = result
+				if done {
+					return rv, nil
+				}
+				pc = np - 1
+				continue
 			}
-			regs[in.Operands[0]] = value
+			regs[a] = result
 		case bytecode.OpADDI, bytecode.OpSUBI:
 			a := int(in.Operands[0])
 			name := "+"
@@ -2849,6 +3601,7 @@ func (s *State) acquireEnvironment() *environment {
 		env := s.envFree[n-1]
 		s.envFree = s.envFree[:n-1]
 		env.evalForward = nil
+		env.evalScope = nil
 		return env
 	}
 	return &environment{}
@@ -2863,6 +3616,7 @@ func (s *State) releaseEnvironment(env *environment) {
 	env.block = Nil
 	env.methodFrame = false
 	env.evalForward = nil
+	env.evalScope = nil
 	s.envFree = append(s.envFree, env)
 }
 
@@ -3013,11 +3767,12 @@ func (s *State) builtinIdentityEqual(left, right Value) bool {
 }
 
 func (s *State) call(ctx context.Context, recv Value, name string, args []Value, kw Value, block Value) (Value, error) {
+	recvClass := s.classOf(recv)
 	// A Ruby redefinition of an operator wins over the native fast paths
 	// below. This is what makes send(:+), aliases, and method_missing agree
 	// with normal method dispatch.
 	if s.bopRedefined && builtinOperatorNames[name] {
-		if m, ok := s.classOf(recv).lookup(name); ok && !m.builtin {
+		if m, ok := recvClass.lookup(name); ok && !m.builtin {
 			return s.invoke(ctx, m, recv, args, kw, block)
 		}
 	}
@@ -3069,7 +3824,7 @@ func (s *State) call(ctx context.Context, recv Value, name string, args []Value,
 		}
 	}
 	if name == "===" && len(args) == 1 {
-		if m, ok := s.classOf(recv).lookup(name); ok {
+		if m, ok := recvClass.lookup(name); ok {
 			return s.invoke(ctx, m, recv, args, kw, block)
 		}
 		return BoolValue(valuesEqual(recv, args[0])), nil
@@ -3079,11 +3834,11 @@ func (s *State) call(ctx context.Context, recv Value, name string, args []Value,
 		if _, isString := stringPayload(recv); isString {
 			switch name {
 			case "+":
-				if m, ok := s.classOf(recv).lookup("+"); !ok || m != s.stringPlusBuiltin {
+				if m, ok := recvClass.lookup("+"); !ok || m != s.stringPlusBuiltin {
 					skipBinary = true
 				}
 			case "==":
-				if m, ok := s.classOf(recv).lookup("=="); ok && m != s.objectEqBuiltin {
+				if m, ok := recvClass.lookup("=="); ok && m != s.objectEqBuiltin {
 					skipBinary = true
 				}
 			}
@@ -3104,7 +3859,7 @@ func (s *State) call(ctx context.Context, recv Value, name string, args []Value,
 		}
 	}
 
-	m, ok := s.classOf(recv).lookup(name)
+	m, ok := recvClass.lookup(name)
 	if !ok {
 		return s.invokeMethodMissing(ctx, recv, name, args, kw, block)
 	}
@@ -3136,11 +3891,14 @@ func (s *State) invokeIrep(ctx context.Context, m *method, recv Value, args []Va
 	if methodCref == nil {
 		methodCref = m.owner
 	}
+	if m.program == nil && m.irep != nil {
+		m.program, _ = s.program(m.irep)
+	}
 	frameName := m.name
 	if m.originalName != "" {
 		frameName = m.originalName
 	}
-	return s.executeFrame(ctx, m.irep, recv, m.owner, args, kw, block, nil, frameName, m.owner, methodCref, nil, true)
+	return s.executeFrame(ctx, m.irep, recv, m.owner, args, kw, block, nil, frameName, m.owner, methodCref, m.program, true)
 }
 
 type binaryOp uint8
@@ -3228,6 +3986,36 @@ func mulInt64(a, b int64) (int64, bool) {
 // intBinaryOp evaluates the common integer/integer operators directly.
 // Unsigned shifts and exponentiation fall back to the general path because
 // they can produce big integers.
+func shiftLeftInt64(left, right int64) (int64, bool) {
+	if right < 0 || right >= 64 {
+		return 0, false
+	}
+	if left == 0 {
+		return 0, true
+	}
+	if left > 0 {
+		if left > math.MaxInt64>>uint(right) {
+			return 0, false
+		}
+	} else if left < math.MinInt64>>uint(right) {
+		return 0, false
+	}
+	return left << uint(right), true
+}
+
+func shiftRightInt64(left, right int64) (int64, bool) {
+	if right < 0 {
+		return 0, false
+	}
+	if right >= 64 {
+		if left < 0 {
+			return -1, true
+		}
+		return 0, true
+	}
+	return left >> uint(right), true
+}
+
 func intBinaryOp(left, right int64, op binaryOp) (Value, bool) {
 	switch op {
 	case binAdd:
@@ -3269,6 +4057,14 @@ func intBinaryOp(left, right int64, op binaryOp) (Value, bool) {
 		return BoolValue(left > right), true
 	case binGe:
 		return BoolValue(left >= right), true
+	case binShl:
+		if result, ok := shiftLeftInt64(left, right); ok {
+			return IntValue(result), true
+		}
+	case binShr:
+		if result, ok := shiftRightInt64(left, right); ok {
+			return IntValue(result), true
+		}
 	}
 	return Nil, false
 }
@@ -3456,12 +4252,22 @@ func binaryValueOp(left Value, op binaryOp, right Value) (Value, bool) {
 			return IntValue(li ^ ri), true
 		}
 	case binShl:
+		if li, ri, ok := bothInts(left, right); ok {
+			if result, ok := shiftLeftInt64(li, ri); ok {
+				return IntValue(result), true
+			}
+		}
 		if li, ok := integerBig(left); ok {
 			if ri, ok := integerBig(right); ok && ri.Sign() >= 0 && ri.IsInt64() {
 				return normalizedBigInt(new(big.Int).Lsh(li, uint(ri.Int64()))), true
 			}
 		}
 	case binShr:
+		if li, ri, ok := bothInts(left, right); ok {
+			if result, ok := shiftRightInt64(li, ri); ok {
+				return IntValue(result), true
+			}
+		}
 		if li, ok := integerBig(left); ok {
 			if ri, ok := integerBig(right); ok && ri.Sign() >= 0 && ri.IsInt64() {
 				return normalizedBigInt(new(big.Int).Rsh(li, uint(ri.Int64()))), true
@@ -4106,4 +4912,89 @@ func (s *State) poolValue(irep *Irep, index int) (Value, error) {
 	default:
 		return Nil, fmt.Errorf("mrbvm: unsupported pool entry kind %d", entry.Kind)
 	}
+}
+
+// fastConstantValue reports a constant result when m is a trivial method whose
+// whole body is ENTER; <value>; RETURN.
+func (s *State) fastConstantValue(m *method) (Value, bool) {
+	switch m.fastKind {
+	case methodFastConstant:
+		return m.fastValue, true
+	case methodFastNone:
+	}
+	m.fastKind = methodFastNone
+	if m.native != nil || m.body != nil || m.irep == nil || len(m.irep.Catch) != 0 {
+		return Nil, false
+	}
+	program, err := s.program(m.irep)
+	if err != nil || len(program.instructions) != 3 {
+		return Nil, false
+	}
+	enter := program.instructions[0]
+	valueIns := program.instructions[1]
+	ret := program.instructions[2]
+	if enter.Op != bytecode.OpENTER ||
+		ret.Op != bytecode.OpRETURN || int(ret.Operands[0]) != int(valueIns.Operands[0]) {
+		return Nil, false
+	}
+	var value Value
+	switch valueIns.Op {
+	case bytecode.OpLOADNIL:
+		value = Nil
+	case bytecode.OpLOADTRUE:
+		value = True
+	case bytecode.OpLOADFALSE:
+		value = False
+	case bytecode.OpLOADI__1:
+		value = IntValue(-1)
+	case bytecode.OpLOADI_0, bytecode.OpLOADI_1, bytecode.OpLOADI_2, bytecode.OpLOADI_3,
+		bytecode.OpLOADI_4, bytecode.OpLOADI_5, bytecode.OpLOADI_6, bytecode.OpLOADI_7:
+		value = IntValue(int64(valueIns.Op - bytecode.OpLOADI_0))
+	case bytecode.OpLOADI8:
+		value = IntValue(int64(uint8(valueIns.Operands[1])))
+	case bytecode.OpLOADI16:
+		value = IntValue(int64(int16(valueIns.Operands[1])))
+	case bytecode.OpLOADI32:
+		raw := uint32(valueIns.Operands[1])<<16 | uint32(valueIns.Operands[2])
+		value = IntValue(int64(int32(raw)))
+	case bytecode.OpLOADL:
+		v, err := s.poolValue(m.irep, int(valueIns.Operands[1]))
+		if err != nil {
+			return Nil, false
+		}
+		value = v
+	case bytecode.OpGETCONST:
+		if int(valueIns.Operands[1]) >= len(program.syms) {
+			return Nil, false
+		}
+		name := program.syms[valueIns.Operands[1]]
+		foundValue, found := lookupLexicalConstant(m.cref, name)
+		if !found && m.cref != nil && m.cref.singletonOf != nil {
+			for _, current := range classAncestors(m.cref.singletonOf) {
+				if candidate, ok := current.constants[name]; ok {
+					foundValue, found = candidate, true
+					break
+				}
+			}
+		}
+		if !found {
+			if candidate, ok := s.ObjectClass.constants[name]; ok {
+				foundValue, found = candidate, true
+			}
+		}
+		if !found {
+			if builtin, ok := s.constants[name]; ok {
+				foundValue, found = builtin, true
+			}
+		}
+		if !found {
+			return Nil, false
+		}
+		value = foundValue
+	default:
+		return Nil, false
+	}
+	m.fastKind = methodFastConstant
+	m.fastValue = value
+	return value, true
 }

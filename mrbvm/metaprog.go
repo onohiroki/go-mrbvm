@@ -109,8 +109,7 @@ func (s *State) metaprogInstanceVariableDefinedMethod(ctx context.Context, self 
 	if self.obj == nil {
 		return False, nil
 	}
-	_, ok := self.obj.ivars[name]
-	return BoolValue(ok), nil
+	return BoolValue(self.obj.hasIvar(name)), nil
 }
 
 func (s *State) metaprogInstanceVariableGetMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

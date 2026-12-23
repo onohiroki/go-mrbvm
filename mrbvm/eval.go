@@ -126,13 +126,13 @@ func (s *State) evalForwardFor(env *environment) ([]Value, Value, Value, bool) {
 		if frame.env == methodEnv {
 			if frame.hasInlined {
 				if frame.inlineArgc == 0 {
-					return nil, frame.kw, methodEnv.block, true
+					return nil, methodEnv.kw, methodEnv.block, true
 				}
 				args := make([]Value, int(frame.inlineArgc))
 				copy(args, frame.inlineArgs[:frame.inlineArgc])
-				return args, frame.kw, methodEnv.block, true
+				return args, methodEnv.kw, methodEnv.block, true
 			}
-			return frame.args, frame.kw, methodEnv.block, true
+			return frame.args, methodEnv.kw, methodEnv.block, true
 		}
 	}
 	return nil, Nil, methodEnv.block, true
@@ -640,7 +640,7 @@ func (s *State) requireCandidates(name string, relative bool) []string {
 	if relative {
 		base := ""
 		if len(s.frames) > 0 {
-			base = s.sourceDir(s.frames[len(s.frames)-1].file)
+			base = s.sourceDir(s.frames[len(s.frames)-1].irep.Filename)
 		}
 		roots = []string{base}
 	} else {
@@ -740,7 +740,7 @@ func (s *State) kernelBindingMethod(ctx context.Context, self Value, args []Valu
 	file := ""
 	line := 0
 	if len(s.frames) > 0 {
-		file = s.frames[len(s.frames)-1].file
+		file = s.frames[len(s.frames)-1].irep.Filename
 		line = s.frames[len(s.frames)-1].line
 	}
 	for env := scope.env; env != nil; env = env.parent {

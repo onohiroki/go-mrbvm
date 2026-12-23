@@ -87,8 +87,8 @@ func (w *objectWalk) addObject(object *Object, kind Kind) {
 	if object.singleton != nil {
 		w.addClass(object.singleton)
 	}
-	for _, value := range object.ivars {
-		w.addValue(value)
+	for _, iv := range object.ivars {
+		w.addValue(iv.value)
 	}
 	w.addData(object.data)
 }
@@ -210,14 +210,16 @@ func (w *objectWalk) addFrame(frame *callFrame) {
 			w.addValue(value)
 		}
 	}
-	if !emptyKeywordHash(frame.kw) {
-		w.addValue(frame.kw)
+	if frame.env != nil && !emptyKeywordHash(frame.env.kw) {
+		w.addValue(frame.env.kw)
 	}
 	w.addClass(frame.cref)
 	w.addClass(frame.superBase)
 	w.addClass(frame.targetClass)
 	w.addClass(frame.owner)
-	w.addForward(frame.evalForward)
+	if frame.env != nil {
+		w.addForward(frame.env.evalForward)
+	}
 }
 
 func (w *objectWalk) addForward(forward *evalForward) {

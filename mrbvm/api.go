@@ -31,6 +31,7 @@ func (s *State) DefineClass(name string, super *Class, configure func(*Class)) *
 	value := s.classValue(class)
 	s.ensureConstants()[name] = value
 	s.ObjectClass.ensureConstants()[name] = value
+	s.constantGeneration++
 	if configure != nil {
 		configure(class)
 	}
@@ -45,6 +46,7 @@ func (s *State) DefineModule(name string, configure func(*Class)) *Class {
 	value := s.classValue(module)
 	s.ensureConstants()[name] = value
 	s.ObjectClass.ensureConstants()[name] = value
+	s.constantGeneration++
 	if configure != nil {
 		configure(module)
 	}
@@ -61,6 +63,7 @@ func (s *State) DefineConst(scope *Class, name string, value Value) {
 	if scope == s.ObjectClass {
 		s.ensureConstants()[name] = value
 	}
+	s.constantGeneration++
 }
 
 // SetGlobal defines a global variable. The name includes the leading dollar

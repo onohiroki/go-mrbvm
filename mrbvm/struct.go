@@ -103,6 +103,7 @@ func (s *State) structClassNewMethod(ctx context.Context, self Value, args []Val
 		s.renameClassConstant(created, "Struct::"+name)
 		created.lexicalOuter = s.StructClass
 		s.StructClass.ensureConstants()[name] = s.classValue(created)
+		s.constantGeneration++
 	}
 
 	for index, member := range members {

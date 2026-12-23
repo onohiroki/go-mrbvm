@@ -762,11 +762,11 @@ func (s *State) regexpSourceAndFlags(self Value) (string, int64, error) {
 	if self.obj == nil {
 		return "", 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "uninitialized Regexp")}
 	}
-	source, found := self.obj.ivars["@source"]
+	source, found := self.obj.ivarOk("@source")
 	if !found || source.Kind() != KindString {
 		return "", 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "uninitialized Regexp")}
 	}
-	flags, found := self.obj.ivars["@flags"]
+	flags, found := self.obj.ivarOk("@flags")
 	if !found || flags.Kind() != KindInt {
 		return "", 0, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "uninitialized Regexp")}
 	}
@@ -900,11 +900,11 @@ func (s *State) regexpInspectMethod(ctx context.Context, self Value, args []Valu
 	if !ok || data == nil || self.obj == nil {
 		return StringValue(s.regexpDefaultInspect(self)), nil
 	}
-	source, found := self.obj.ivars["@source"]
+	source, found := self.obj.ivarOk("@source")
 	if !found || source.Kind() != KindString {
 		return StringValue(s.regexpDefaultInspect(self)), nil
 	}
-	flags, found := self.obj.ivars["@flags"]
+	flags, found := self.obj.ivarOk("@flags")
 	if !found || flags.Kind() != KindInt {
 		return StringValue(s.regexpDefaultInspect(self)), nil
 	}

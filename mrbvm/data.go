@@ -52,6 +52,7 @@ func (s *State) dataDefineMethod(ctx context.Context, self Value, args []Value, 
 		s.renameClassConstant(created, "Data::"+name)
 		created.lexicalOuter = s.DataClass
 		s.DataClass.ensureConstants()[name] = s.classValue(created)
+		s.constantGeneration++
 	}
 
 	for index, member := range members {
