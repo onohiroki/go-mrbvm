@@ -77,7 +77,8 @@ coding assistance.
   native implementations stay authoritative where names overlap, so
   `String#sub` / `gsub` keep their Regexp support
 - a host API: `DefineFunction`, `DefineClass`, `DefineModule`,
-  `DefineConst`, `Send`, `Raise`, and value conversion helpers
+  `DefineConst`, `Send`, `Raise`, value conversion helpers, and collection
+  access (`ArrayValues`, `HashEntries`, `EachHashEntry`, `NewHash`)
 - sandbox limits: instructions, wall time, call depth, output bytes
   (stdout and stderr), array/hash/string sizes, active Fiber/Enumerator
   counts, and a live-object `MaxMemory` budget; budgets reset for each
@@ -154,6 +155,7 @@ Design and plan:
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.3.6.md](docs/release-notes/v0.3.6.md) — v0.3.6 Hash/Array embedding API
 - [docs/release-notes/v0.3.5.md](docs/release-notes/v0.3.5.md) — v0.3.5 interpreter and string optimizations
 - [docs/release-notes/v0.3.4.md](docs/release-notes/v0.3.4.md) — v0.3.4 VM performance improvements and macro benchmarks
 - [docs/release-notes/v0.3.1.md](docs/release-notes/v0.3.1.md) — v0.3.1 gomrbpack replace-build fix
@@ -232,12 +234,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.3.5 release is available from the Go module proxy:
+The v0.3.6 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.5
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.5
-go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.5
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.6
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.6
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.6
 ```
 
 Or build all commands from a checkout:
