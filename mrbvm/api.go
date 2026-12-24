@@ -187,3 +187,74 @@ func (s *State) Complete(prefix string) []string {
 	sort.Strings(result)
 	return result
 }
+
+// HashEntry is one key/value pair of a Ruby Hash, in insertion order.
+type HashEntry struct {
+	Key   Value
+	Value Value
+}
+
+// ArrayValues returns the elements of an Array value. ok is false when v is
+// not an Array. The returned slice aliases the array storage and must not be
+// modified by callers.
+func ArrayValues(v Value) ([]Value, bool) {
+	if v.obj == nil {
+		return nil, false
+	}
+	data, ok := v.obj.data.(*arrayData)
+	if !ok {
+		return nil, false
+	}
+	return data.values, true
+}
+
+// HashEntries returns the entries of a Hash value in insertion order. The
+// result is a copy of the entry headers; mutating it does not change the hash.
+func HashEntries(v Value) ([]HashEntry, bool) {
+	if v.obj == nil {
+		return nil, false
+	}
+	data, ok := v.obj.data.(*hashData)
+	if !ok {
+		return nil, false
+	}
+	entries := make([]HashEntry, len(data.entries))
+	for i, entry := range data.entries {
+		entries[i] = HashEntry{Key: entry.key, Value: entry.value}
+	}
+	return entries, true
+}
+
+// EachHashEntry calls fn for every Hash entry in insertion order without
+// copying the table. fn returning false stops the walk. ok is false when v is
+// not a Hash.
+func EachHashEntry(v Value, fn func(key, value Value) bool) bool {
+	if v.obj == nil {
+		return false
+	}
+	data, ok := v.obj.data.(*hashData)
+	if !ok {
+		return false
+	}
+	for _, entry := range data.entries {
+		if !fn(entry.key, entry.value) {
+			break
+		}
+	}
+	return true
+}
+
+// NewHash builds a Ruby Hash by assigning entries in order with Hash#[]=
+// semantics: duplicate keys keep the first insertion position and the last
+// value, String keys are copied and frozen on insertion, and user-defined
+// hash/eql? methods participate for non-primitive keys. Errors from those
+// methods are returned to the caller.
+func (s *State) NewHash(ctx context.Context, entries []HashEntry) (Value, error) {
+	value := HashValue(nil)
+	for _, entry := range entries {
+		if _, err := s.setIndex(ctx, value, entry.Key, entry.Value); err != nil {
+			return Nil, err
+		}
+	}
+	return value, nil
+}
