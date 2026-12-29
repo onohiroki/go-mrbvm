@@ -7,11 +7,18 @@ import (
 	"runtime/debug"
 )
 
-// ErrStateClosed is returned when a State is used after Close.
+// ErrStateClosed is returned when a State operation (Run, Execute, Send, or a
+// fiber/enumerator operation) is attempted after Close. Values obtained before
+// Close remain readable with pure Value methods such as Kind, Int, Float,
+// String, and Inspect.
 var ErrStateClosed = errors.New("mrbvm: state is closed")
 
-// ErrStatePanicked is returned after an internal panic has been recovered.
-// The State must not be reused after this error.
+// ErrStatePanicked is returned after an internal panic or a panic in a host
+// function has been recovered at an execution boundary. The error wraps the
+// panic value and a goroutine stack; errors.Is(err, ErrStatePanicked) reports
+// true. The State is permanently unusable after this error: later Run,
+// Execute, and Send calls return the same recorded error. Close is still safe
+// to call. ErrStatePanicked is not a Ruby exception and cannot be rescued.
 var ErrStatePanicked = errors.New("mrbvm: state panicked")
 
 func (s *State) recoverPanic(result *Value, err *error) {
@@ -44,8 +51,15 @@ func (s *State) statePanicErr() error {
 // fiber and enumerator goroutines to exit, and closes files still open through
 // the Ruby File API. It is idempotent.
 //
-// Close must not be called concurrently with Run or Execute. The supported
-// lifecycle is: execute to completion, then Close.
+// Close must not be called concurrently with Run, Execute, or Send. The
+// supported lifecycle is: execute to completion, then Close. Close does not
+// run ObjectSpace finalizers; call GC.start from Ruby before Close if they are
+// needed.
+//
+// Close does not invalidate Values the host already holds: their objects stay
+// readable through pure Value methods, but operations on the State return
+// ErrStateClosed. The Go garbage collector remains responsible for reclaiming
+// those objects after the host drops the Values.
 func (s *State) Close() {
 	if s == nil || s.closed == nil {
 		return

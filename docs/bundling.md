@@ -128,7 +128,9 @@ func main() {
 
 `bundle.Options.Setup` runs after the `State` is created and after `$0`,
 `ARGV`, and `$DEBUG` are initialized, but before the entry point executes.
-Register host functions, classes, and constants there.
+Register host functions, classes, and constants there. Host function argument
+lifetimes, error handling, and collection access are covered in
+[embedding.md](embedding.md).
 
 `bundle.Options.Configure` adjusts `mrbvm.Options`, including execution
 limits and `SourceFS` / `AssetFS`.

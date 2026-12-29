@@ -162,7 +162,7 @@ func (s *State) installFiberClass() {
 		}
 		current := s.fiberCurrent(ctx)
 		if current.storage.IsNil() {
-			current.storage = HashValue(nil)
+			current.storage = makeHashValue(nil)
 		}
 		data, _ := hashDataOf(current.storage)
 		if args[1].IsNil() {
@@ -593,7 +593,7 @@ func fiberStorageFromValue(s *State, value Value) (Value, error) {
 		}
 		entries[i] = entry
 	}
-	return HashValue(entries), nil
+	return makeHashValue(entries), nil
 }
 
 func fiberStorageCopy(storage Value) Value {
@@ -601,7 +601,7 @@ func fiberStorageCopy(storage Value) Value {
 		return Nil
 	}
 	if data, ok := hashDataOf(storage); ok {
-		return HashValue(append([]hashEntry(nil), data.entries...))
+		return makeHashValue(append([]hashEntry(nil), data.entries...))
 	}
 	return Nil
 }
@@ -621,7 +621,7 @@ func (s *State) fiberInitialStorage(ctx context.Context, kw Value) (Value, error
 	}
 	current := s.fiberCurrent(ctx)
 	if current == nil || current.storage.IsNil() {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	return fiberStorageCopy(current.storage), nil
 }

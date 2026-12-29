@@ -858,7 +858,7 @@ func (s *State) arrayToHMethod(ctx context.Context, self Value, args []Value, kw
 			entries = append(entries, hashEntry{key: pair.values[0], value: pair.values[1]})
 		}
 	}
-	return HashValue(entries), nil
+	return makeHashValue(entries), nil
 }
 
 func (s *State) arraySliceBangMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

@@ -2179,7 +2179,7 @@ func (s *State) hashMergeMethod(ctx context.Context, self Value, args []Value, k
 			return Nil, err
 		}
 	}
-	result := HashValue(entries)
+	result := makeHashValue(entries)
 	if result.obj != nil {
 		result.obj.class = self.obj.class
 		result.obj.ivars = copyObjectIvars(self.obj)
@@ -2283,7 +2283,7 @@ func (s *State) hashInvertMethod(ctx context.Context, self Value, args []Value, 
 	for i, entry := range entries {
 		result[i] = hashEntry{key: entry.value, value: entry.key}
 	}
-	return HashValue(result), nil
+	return makeHashValue(result), nil
 }
 
 func (s *State) hashValuesAtMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

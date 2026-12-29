@@ -281,7 +281,7 @@ func (s *State) installEnvLibrary() {
 		for i, entry := range entries {
 			pairs[i] = hashEntry{key: StringValue(entry.key), value: StringValue(entry.value)}
 		}
-		return HashValue(pairs), nil
+		return makeHashValue(pairs), nil
 	})
 	singleton.define("to_a", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if err := s.requireCapability(sandbox.OS); err != nil {
@@ -355,7 +355,7 @@ func (s *State) installEnvLibrary() {
 					pairs = append(pairs, hashEntry{key: StringValue(entry.key), value: StringValue(entry.value)})
 				}
 			}
-			return HashValue(pairs), nil
+			return makeHashValue(pairs), nil
 		}
 	}
 	singleton.define("select", selectFn(true))
@@ -446,7 +446,7 @@ func (s *State) installEnvLibrary() {
 				pairs = append(pairs, hashEntry{key: StringValue(key), value: StringValue(value)})
 			}
 		}
-		return HashValue(pairs), nil
+		return makeHashValue(pairs), nil
 	})
 	singleton.define("clear", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if err := s.requireCapability(sandbox.OS); err != nil {

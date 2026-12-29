@@ -819,9 +819,9 @@ func (s *State) setClassifyMethod(ctx context.Context, self Value, args []Value,
 	}
 	data, ok := setDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	for _, entry := range data.entries.entries {
 		key, err := s.callBlock1(ctx, block, entry.key, Nil)
 		if err != nil {

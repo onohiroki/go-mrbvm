@@ -131,44 +131,47 @@ Rules:
 
 ### 6.1 Value representation
 
-Start with a simple, GC-friendly tagged value:
+The implemented representation is a GC-friendly tagged struct:
 
 ```go
 type Kind uint8
 
 type Value struct {
     kind Kind
-    bits uint64 // int64, float64 bits, symbol ID, or small immediate
+    bits uint64 // int64, IEEE-754 float bits, or small immediate
     obj  *Object
 }
 ```
 
-`Object` is a pointer so the Go garbage collector can see it. Avoid storing
-Go pointers in `uint64` (NaN boxing) initially: unsafe pointers are invisible
-to the Go GC and make finalizers and memory accounting harder.
+`Object` is a real Go pointer so the Go garbage collector can trace heap
+objects. Go pointers are never hidden in `uint64` (no NaN boxing); keeping
+heap references visible to the Go GC is what makes finalizers, weak pointers,
+and VM memory accounting implementable on top of the Go runtime.
 
 Immediate values:
 
 - `nil`, `false`, `true`
-- integer (int64; bigint as an object)
-- float (float64 bits)
-- symbol (interned ID)
+- Integer (`int64`; overflow promotes to a BigInt object)
+- Float (IEEE-754 bits; NaN payloads distinguish independently created NaNs)
 
-Heap objects:
+Heap values (`obj`):
 
-- `String` (UTF-8 byte storage, character indexing)
-- `Array`
-- `Hash`
-- `Range`
+- Symbol (heap object holding `stringData`; not an interned integer ID)
+- String (UTF-8 or binary byte storage, character indexing)
+- BigInt
+- `Array`, `Hash`, `Range`
 - `Proc` / `Block`
 - `Class` / `Module` / singleton class
 - `Exception`
-- `Fiber`
-- `Data` (Go host object)
-- `Regexp` / `MatchData` (optional)
-- `BigInt`, `Rational`, `Complex` (optional)
+- `Fiber`, `Enumerator`, `Binding`
+- `Regexp` / `MatchData`
+- `Rational`, `Complex`
+- other native-backed objects (`Time`, `IO`, `File`, `Set`, `Struct`, `Data`,
+  `Random`, and so on)
 
-Optimize the representation later only after benchmarks show it matters.
+The host-facing consequences of this representation (Value copying, ownership,
+string/array aliasing, GC root walks, and MaxMemory accounting) are specified
+in [embedding.md](embedding.md) and [gc.md](gc.md).
 
 ### 6.2 Object model
 
@@ -263,28 +266,34 @@ conformance corpus.
 - Implement mruby's catch-handler table and `JMPUW`.
 - Preserve the current file/line using `DBG` and `LVAR` sections.
 - Build Ruby backtrace arrays from call frames.
-- Map Go panics in host functions to Ruby exceptions; never let a Go panic
-  escape a `State` boundary.
+- Recover Go panics at execution boundaries as `ErrStatePanicked`; only
+  `State.Raise` produces a Ruby exception. A recovered panic poisons the State
+  and never lets the panic escape the boundary.
 - Implement `Exception#message`, `#backtrace`, `#cause`, `#inspect` with
   mruby-compatible behavior.
 
 ### 6.6 GC and memory
 
-Start with Go's garbage collector managing memory.
+Memory reclamation is delegated to the Go garbage collector. The VM has no
+mark-and-sweep collector and no strong object registry.
 
-- `ObjectSpace` walks VM roots and class/method graphs; it does not keep a
-  strong object registry.
-- Finalizers and `WeakMap` keys use Go weak pointers, with reachability
-  checks at `GC.start`.
-- Expose `GC.start`, `GC.disable`, `GC.enable`, and the ratio/limit setters
-  as best-effort shims.
-- Document where behavior differs from mruby's C GC.
-- For deterministic execution and strict memory limits, use a VM-level
-  allocator/accounting layer rather than relying on `runtime/debug` global
-  limits.
+- `ObjectSpace` methods (`each_object`, `count_objects`, `memsize_of*`) and
+  `GC.stat[:live]` use a read-only walk over VM roots, class/method graphs,
+  frames, environments, and object payloads.
+- Finalizers hold targets through `weak.Pointer[Object]` and are evaluated
+  against the VM root walk at `GC.start`.
+- `WeakMap` / `WeakKeyMap` use Go weak pointers, so their reachability follows
+  Go GC rather than the VM root walk.
+- `GC.start`, `GC.disable`, `GC.enable`, `GC.stat`, and the ratio/mode
+  methods are best-effort shims; `GC.disable` does not disable Go GC.
+- `Options.MaxMemory` is an estimated VM-rooted live-object budget checked
+  every 1024 instructions; it is not a Go heap or RSS limit.
 
-A full mark-and-sweep GC may be added later if `ObjectSpace`, finalizers, or
-hard memory limits require it. Do not block the first VM on this.
+The exact behavior, including the difference between Go reachability and VM
+root-walk liveness for host-held Values, is documented in
+[gc.md](gc.md) and [embedding.md](embedding.md). A full VM-level allocator or
+mark-and-sweep GC would be a separate feature if hard memory limits or
+deterministic reclamation become requirements.
 
 ### 6.7 Fibers and concurrency
 
@@ -319,9 +328,11 @@ use separate `State` instances. Host functions run on the owning goroutine.
 ## 7. Host API
 
 The host API is what makes `go-mrbvm` a macro language for Go tools. The
-first version should be small and explicit.
+current implementation is small and explicit. The authoritative contract for
+values, ownership, lifetime, GC, concurrency, errors, and performance is
+[embedding.md](embedding.md).
 
-Provisional sketch:
+The original API sketch (kept as design history; some names below evolved):
 
 ```go
 package mrbvm
@@ -352,13 +363,25 @@ func (s *State) Raise(exceptionClass *Class, message string)
 type Func func(ctx context.Context, s *State, self Value, args []Value, block Value) (Value, error)
 ```
 
-Design points:
+Design points as implemented:
 
-- Go `error` returned from a host function becomes a Ruby exception.
-- `context.Context` cancellation stops the interpreter at safe points.
-- Value conversion helpers: `AsInt`, `AsFloat`, `AsString`, `AsBool`,
-  `AsArray`, `AsHash`, `AsGoData`.
-- Host objects use a `Data` wrapper with an explicit Go pointer/value.
+- A host function returns `s.Raise` to raise a rescuable Ruby exception. Any
+  other non-nil Go `error` is a fatal host error that bypasses Ruby exception
+  handling and is returned to the caller.
+- Go panics are recovered at execution boundaries and become
+  `ErrStatePanicked`; the State must not be reused afterwards.
+- `context.Context` cancellation is checked every 1024 instructions and stops
+  the interpreter with a Go error.
+- Value conversion helpers: `AsInt`, `AsFloat`, `AsString`, `AsBool`, plus
+  `Value.Kind`, `Value.Int`, `Value.Float`, `Value.BigInt`,
+  `Value.String`, and `Value.Inspect`.
+- Collection helpers: `ArrayValue`, `ArrayValues` (read-only alias),
+  `HashEntries` (copy), `EachHashEntry` (no copy), and `(*State).NewHash`
+  (`Hash#[]=` semantics).
+- Host functions receive an independent copy of `args`; host-side Values are
+  traced by the Go GC. There is no public host-payload/Data wrapper yet; use
+  a Go-side handle map and host functions for large buffers (see
+  [embedding.md](embedding.md)).
 - Do not expose internal object pointers publicly.
 - Keep the API stable enough for tools; version it with semantic tags.
 

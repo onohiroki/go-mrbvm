@@ -81,7 +81,7 @@ func (s *State) jsonToValue(value any) Value {
 		for key, item := range data {
 			entries = append(entries, hashEntry{key: StringValue(key), value: s.jsonToValue(item)})
 		}
-		return HashValue(entries)
+		return makeHashValue(entries)
 	default:
 		return StringValue(fmt.Sprint(data))
 	}

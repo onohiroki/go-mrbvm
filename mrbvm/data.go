@@ -128,7 +128,7 @@ func (s *State) dataNewMethod(ctx context.Context, self Value, args []Value, kw 
 			}
 		}
 		instance := ObjectValue(&Object{class: class})
-		if _, err := s.call(ctx, instance, "initialize", nil, HashValue(entries), Nil); err != nil {
+		if _, err := s.call(ctx, instance, "initialize", nil, makeHashValue(entries), Nil); err != nil {
 			return Nil, err
 		}
 		return instance, nil
@@ -264,7 +264,7 @@ func (s *State) dataDeconstructKeysMethod(ctx context.Context, self Value, args 
 	}
 	data, ok := structDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	members, _ := s.structMembersFor(s.classOf(self))
 	if args[0].IsNil() {
@@ -275,16 +275,16 @@ func (s *State) dataDeconstructKeysMethod(ctx context.Context, self Value, args 
 			}
 			entries = append(entries, hashEntry{key: SymbolValue(members[i]), value: value})
 		}
-		return HashValue(entries), nil
+		return makeHashValue(entries), nil
 	}
 	keys, ok := arrayDataOf(args[0])
 	if !ok {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "wrong argument type "+s.classOf(args[0]).name+" (expected Array or nil)")}
 	}
 	if len(keys.values) > len(members) {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	for i := 0; i < len(keys.values); i++ {
 		key := keys.values[i]
 		var name string

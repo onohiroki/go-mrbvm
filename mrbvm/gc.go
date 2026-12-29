@@ -42,7 +42,7 @@ func (s *State) installGCLibrary() {
 			{key: SymbolValue("debt"), value: IntValue(0)},
 			{key: SymbolValue("live"), value: IntValue(live)},
 		}
-		return HashValue(entries), nil
+		return makeHashValue(entries), nil
 	}}
 	class.ensureClassMethods()["interval_ratio"] = &method{owner: class, name: "interval_ratio", native: func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		if len(args) > 0 {

@@ -1345,7 +1345,7 @@ func (s *State) arrayGroupByMethod(ctx context.Context, self Value, args []Value
 			groups = append(groups, hashEntry{key: key, value: ArrayValue([]Value{value})})
 		}
 	}
-	return HashValue(groups), nil
+	return makeHashValue(groups), nil
 }
 
 func (s *State) arrayPartitionMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -1671,7 +1671,7 @@ func (s *State) hashGroupByMethod(ctx context.Context, self Value, args []Value,
 			groups = append(groups, hashEntry{key: key, value: ArrayValue([]Value{ArrayValue([]Value{entry.key, entry.value})})})
 		}
 	}
-	return HashValue(groups), nil
+	return makeHashValue(groups), nil
 }
 
 func (s *State) hashEachWithObjectMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -1705,7 +1705,7 @@ func (s *State) hashDigMethod(ctx context.Context, self Value, args []Value, kw 
 
 func (s *State) hashTransformValuesMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	if block.IsNil() {
-		return HashValue(append([]hashEntry(nil), hashEntries(self)...)), nil
+		return makeHashValue(append([]hashEntry(nil), hashEntries(self)...)), nil
 	}
 	entries := hashEntries(self)
 	result := make([]hashEntry, len(entries))
@@ -1716,12 +1716,12 @@ func (s *State) hashTransformValuesMethod(ctx context.Context, self Value, args 
 		}
 		result[i] = hashEntry{key: entry.key, value: value}
 	}
-	return HashValue(result), nil
+	return makeHashValue(result), nil
 }
 
 func (s *State) hashTransformKeysMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	if block.IsNil() {
-		return HashValue(append([]hashEntry(nil), hashEntries(self)...)), nil
+		return makeHashValue(append([]hashEntry(nil), hashEntries(self)...)), nil
 	}
 	entries := hashEntries(self)
 	result := make([]hashEntry, len(entries))
@@ -1732,7 +1732,7 @@ func (s *State) hashTransformKeysMethod(ctx context.Context, self Value, args []
 		}
 		result[i] = hashEntry{key: key, value: entry.value}
 	}
-	return HashValue(result), nil
+	return makeHashValue(result), nil
 }
 
 func (s *State) hashSelectBangMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -1788,7 +1788,7 @@ func (s *State) hashRejectBangMethod(ctx context.Context, self Value, args []Val
 }
 
 func hashResultLike(self Value, source *hashData, sourceOK bool, entries []hashEntry) Value {
-	result := HashValue(entries)
+	result := makeHashValue(entries)
 	if sourceOK && result.obj != nil {
 		if data, ok := result.obj.data.(*hashData); ok {
 			data.identity = source.identity

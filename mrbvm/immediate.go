@@ -21,7 +21,7 @@ func (s *State) installImmediateLibrary() {
 		return FloatValue(0), nil
 	})
 	s.NilClass.define("to_h", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	})
 	s.NilClass.define("to_i", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		return IntValue(0), nil

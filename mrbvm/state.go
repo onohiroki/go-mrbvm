@@ -71,7 +71,16 @@ type Options struct {
 	MaxStringSize   int
 	MaxFibers       int
 	MaxEnumerators  int
-	MaxMemory       int64
+
+	// MaxMemory caps the estimated size of VM-reachable objects during each
+	// Run or Execute. The baseline is the live VM root estimate at the start
+	// of the call, so the limit is baseline + MaxMemory; the estimate is
+	// sampled every 1024 instructions and covers VM-reachable objects (object
+	// headers, ivars, strings, array/hash storage, and similar buffers). It
+	// is not a Go heap limit and does not include memory allocated by host
+	// code or objects retained only by host Values. Zero means unlimited.
+	// Enabling it adds a full VM root walk on each sample.
+	MaxMemory int64
 
 	// Deterministic fixes Time.now, object_id values, and the default random
 	// seed for reproducible execution. Clock overrides Time.now when set.
@@ -79,7 +88,19 @@ type Options struct {
 	Clock         func() time.Time
 }
 
-// State is one mruby VM instance. A State is owned by a single goroutine.
+// State is one mruby VM instance.
+//
+// A State is owned by a single goroutine. Do not call Run, Execute, Send, or
+// Close concurrently on the same State; create one State per goroutine
+// instead. Ruby Fibers and external Enumerators use internal goroutines, but
+// the VM hands execution between them cooperatively, so only one goroutine
+// touches the VM state at a time. A host function called from Ruby runs on
+// whichever fiber goroutine invoked it and must not call the State from a
+// goroutine it spawns.
+//
+// Values created by or stored in a State remain readable after Close, but
+// operations on the State return ErrStateClosed. Calling Close is idempotent
+// and must not overlap a running Run, Execute, or Send.
 type State struct {
 	BasicObjectClass       *Class
 	ObjectClass            *Class
@@ -1475,7 +1496,7 @@ func New(opts Options) *State {
 			s.ModuleClass.ensureMethods()[name] = m
 		}
 	}
-	rootData := &fiberData{ch: make(chan fiberEvent), status: fiberRunning, storage: HashValue(nil)}
+	rootData := &fiberData{ch: make(chan fiberEvent), status: fiberRunning, storage: makeHashValue(nil)}
 	s.RootFiber = ObjectValue(&Object{class: s.FiberClass, data: rootData})
 	rootData.self = s.RootFiber
 	s.rootFiber = rootData
@@ -3721,7 +3742,7 @@ func (s *State) hashDeconstructKeysMethod(ctx context.Context, self Value, args 
 		return Nil, fmt.Errorf("mrbvm: deconstruct_keys expects one argument")
 	}
 	if args[0].IsNil() {
-		return HashValue(append([]hashEntry(nil), entries...)), nil
+		return makeHashValue(append([]hashEntry(nil), entries...)), nil
 	}
 	if args[0].Kind() != KindObject || args[0].obj == nil {
 		return Nil, fmt.Errorf("mrbvm: deconstruct_keys expects an array or nil")
@@ -3731,7 +3752,7 @@ func (s *State) hashDeconstructKeysMethod(ctx context.Context, self Value, args 
 	}
 	// mruby returns the whole hash; pattern matching filters the requested
 	// keys through __pat_values and computes **rest from the same hash.
-	return HashValue(append([]hashEntry(nil), entries...)), nil
+	return makeHashValue(append([]hashEntry(nil), entries...)), nil
 }
 
 func (s *State) hashPatValuesMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
@@ -3802,7 +3823,7 @@ func (s *State) hashExceptMethod(ctx context.Context, self Value, args []Value, 
 			result = append(result, entry)
 		}
 	}
-	return HashValue(result), nil
+	return makeHashValue(result), nil
 }
 
 func dataVersion(self Value) uint64 {
@@ -3955,6 +3976,13 @@ func (s *State) LoadBytecode(data []byte) (*Irep, error) {
 }
 
 // Run loads and executes a RITE 04.00 binary.
+//
+// The call returns ErrStateClosed after Close, the recorded ErrStatePanicked
+// error after a recovered panic, ctx.Err() if the context is canceled, and
+// plain Go errors for resource-limit violations. Resource-limit and context
+// errors are not Ruby exceptions and cannot be rescued by Ruby code. A Ruby
+// exception that escapes the top level is returned as an error implementing
+// the VM's exception unwinding signal.
 func (s *State) Run(ctx context.Context, data []byte) (result Value, err error) {
 	if s.isClosed() {
 		return Nil, ErrStateClosed
@@ -3974,12 +4002,14 @@ func (s *State) Run(ctx context.Context, data []byte) (result Value, err error) 
 	return result, err
 }
 
-// Execute runs a top-level irep.
 // Allowed reports whether the embedding's policy permits capability.
 func (s *State) Allowed(capability sandbox.Capability) bool {
 	return s.policy.Allowed(capability)
 }
 
+// Execute runs a top-level irep with the same lifecycle, context, panic, and
+// error contract as Run. Execution limits and MaxMemory are reset for each
+// Execute call (and therefore for each Run call).
 func (s *State) Execute(ctx context.Context, irep *Irep) (result Value, err error) {
 	if s.isClosed() {
 		return Nil, ErrStateClosed
@@ -4906,7 +4936,7 @@ func (s *State) objectDupMethod(ctx context.Context, self Value, args []Value, k
 	case *arrayData:
 		duplicate = ArrayValue(append([]Value(nil), data.values...))
 	case *hashData:
-		duplicate = HashValue(append([]hashEntry(nil), data.entries...))
+		duplicate = makeHashValue(append([]hashEntry(nil), data.entries...))
 		if copyData, ok := duplicate.obj.data.(*hashData); ok {
 			copyData.defaultValue = data.defaultValue
 			copyData.defaultProc = data.defaultProc
@@ -5013,7 +5043,7 @@ func (s *State) kernelLambdaMethod(ctx context.Context, self Value, args []Value
 		if data, ok := block.obj.data.(*blockData); ok {
 			copyData := *data
 			copyData.strict = true
-			return BlockValue(copyData), nil
+			return makeBlockValue(copyData), nil
 		}
 	}
 	return s.kernelProcMethod(ctx, self, args, kw, block)

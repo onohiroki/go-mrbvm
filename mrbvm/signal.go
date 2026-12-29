@@ -69,6 +69,6 @@ func (s *State) installSignalLibrary() {
 		for i, entry := range entries {
 			pairs[i] = hashEntry{key: StringValue(entry.name), value: IntValue(entry.num)}
 		}
-		return HashValue(pairs), nil
+		return makeHashValue(pairs), nil
 	}}
 }

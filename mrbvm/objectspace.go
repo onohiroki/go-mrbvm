@@ -109,7 +109,7 @@ func (s *State) installObjectSpaceLibrary() {
 		if data != nil {
 			clearObjectSpaceHash(data)
 		} else {
-			result = HashValue(nil)
+			result = makeHashValue(nil)
 			data, _ = hashDataOf(result)
 		}
 

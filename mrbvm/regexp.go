@@ -1007,7 +1007,7 @@ func (s *State) regexpNamedCapturesMethod(ctx context.Context, self Value, args 
 		}
 		entries = append(entries, hashEntry{key: StringValue(name), value: ArrayValue(values)})
 	}
-	return HashValue(entries), nil
+	return makeHashValue(entries), nil
 }
 
 func regexpInputString(value Value) (string, bool) {
@@ -1559,7 +1559,7 @@ func (s *State) installMatchDataClass() {
 	class.define("named_captures", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := matchDataOf(self)
 		if !ok {
-			return HashValue(nil), nil
+			return makeHashValue(nil), nil
 		}
 		var entries []hashEntry
 		seen := make(map[string]bool)
@@ -1579,7 +1579,7 @@ func (s *State) installMatchDataClass() {
 				entries = append(entries, hashEntry{key: StringValue(name), value: Nil})
 			}
 		}
-		return HashValue(entries), nil
+		return makeHashValue(entries), nil
 	})
 	class.define("regexp", func(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 		data, ok := matchDataOf(self)

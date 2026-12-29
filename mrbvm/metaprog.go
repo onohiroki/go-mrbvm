@@ -1046,14 +1046,14 @@ func (s *State) kernelHashMethod(ctx context.Context, self Value, args []Value, 
 	}
 	value := args[0]
 	if value.IsNil() {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	if _, ok := hashDataOf(value); ok {
 		return value, nil
 	}
 	if data, ok := arrayDataOf(value); ok {
 		if len(data.values) == 0 {
-			return HashValue(nil), nil
+			return makeHashValue(nil), nil
 		}
 		for _, pair := range data.values {
 			entry, ok := arrayDataOf(pair)
@@ -1066,7 +1066,7 @@ func (s *State) kernelHashMethod(ctx context.Context, self Value, args []Value, 
 			entry, _ := arrayDataOf(pair)
 			entries = append(entries, hashEntry{key: entry.values[0], value: entry.values[1]})
 		}
-		return HashValue(entries), nil
+		return makeHashValue(entries), nil
 	}
 	return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "can't convert into Hash")}
 }

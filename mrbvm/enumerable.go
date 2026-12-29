@@ -609,7 +609,7 @@ func (s *State) enumerableGroupByMethod(ctx context.Context, self Value, args []
 	if err != nil {
 		return Nil, err
 	}
-	return HashValue(groups), nil
+	return makeHashValue(groups), nil
 }
 
 func (s *State) enumerablePartitionMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

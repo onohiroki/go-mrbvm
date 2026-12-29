@@ -516,7 +516,7 @@ func (s *State) enumerableExtFindIndexMethod(ctx context.Context, self Value, ar
 }
 
 func (s *State) enumerableExtToHMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	err := s.eachRaw(ctx, self, func(raw []Value) error {
 		var pairValue Value
 		if block.IsNil() {
@@ -581,7 +581,7 @@ func (s *State) enumerableExtTallyMethod(ctx context.Context, self Value, args [
 	if err != nil {
 		return Nil, err
 	}
-	return HashValue(entries), nil
+	return makeHashValue(entries), nil
 }
 
 func (s *State) enumerableExtGrepVMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {

@@ -451,7 +451,7 @@ func (s *State) structToHMethod(ctx context.Context, self Value, args []Value, k
 	members, _ := s.structMembersFor(s.classOf(self))
 	data, ok := structDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	if block.IsNil() {
 		entries := make([]hashEntry, 0, len(data.values))
@@ -461,9 +461,9 @@ func (s *State) structToHMethod(ctx context.Context, self Value, args []Value, k
 			}
 			entries = append(entries, hashEntry{key: SymbolValue(members[i]), value: value})
 		}
-		return HashValue(entries), nil
+		return makeHashValue(entries), nil
 	}
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	for i, value := range data.values {
 		if i >= len(members) {
 			break
@@ -644,7 +644,7 @@ func (s *State) structDeconstructKeysMethod(ctx context.Context, self Value, arg
 	}
 	data, ok := structDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	members, _ := s.structMembersFor(s.classOf(self))
 	if args[0].IsNil() {
@@ -655,16 +655,16 @@ func (s *State) structDeconstructKeysMethod(ctx context.Context, self Value, arg
 			}
 			entries = append(entries, hashEntry{key: SymbolValue(members[i]), value: value})
 		}
-		return HashValue(entries), nil
+		return makeHashValue(entries), nil
 	}
 	keys, ok := arrayDataOf(args[0])
 	if !ok {
 		return Nil, &unwindSignal{kind: unwindException, value: newException(s.TypeErrorClass, "wrong argument type "+s.classOf(args[0]).name+" (expected Array or nil)")}
 	}
 	if len(keys.values) > len(members) {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	for i := 0; i < len(keys.values); i++ {
 		key := keys.values[i]
 		index := -1

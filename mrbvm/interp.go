@@ -565,7 +565,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 		frameEnv.evalForward = evalForward
 		evalForward.frameEnv = frameEnv
 		if data, ok := hashDataOf(kw); ok {
-			kwSnapshot = HashValue(append([]hashEntry(nil), data.entries...))
+			kwSnapshot = makeHashValue(append([]hashEntry(nil), data.entries...))
 		}
 	}
 	frameEnv.kw = kwSnapshot
@@ -837,7 +837,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 				keywordSlot = 1 + positional
 				if keywordSlot < len(regs) {
 					if kdict && frameKw.IsNil() {
-						regs[keywordSlot] = HashValue(nil)
+						regs[keywordSlot] = makeHashValue(nil)
 					} else {
 						regs[keywordSlot] = frameKw
 					}
@@ -1536,7 +1536,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			if err != nil {
 				return Nil, err
 			}
-			regs[a] = BlockValue(blockData{
+			regs[a] = makeBlockValue(blockData{
 				irep:        blockIrep,
 				program:     blockProgram,
 				env:         frameEnv,
@@ -3043,7 +3043,7 @@ func (s *State) executeFrame(ctx context.Context, irep *Irep, self Value, target
 			for i := 0; i < n; i++ {
 				entries[i] = hashEntry{key: regs[a+2*i], value: regs[a+2*i+1]}
 			}
-			regs[a] = HashValue(entries)
+			regs[a] = makeHashValue(entries)
 		case bytecode.OpGETIDX:
 			a := int(in.Operands[0])
 			value, err := s.indexOp(ctx, regs[a], regs[a+1])
@@ -3368,7 +3368,7 @@ func refreshForwardKeywords(kw Value, env *environment) Value {
 			entries[i].value = value
 		}
 	}
-	return HashValue(entries)
+	return makeHashValue(entries)
 }
 
 func environmentLocal(env *environment, name string) (Value, bool) {
@@ -3675,7 +3675,7 @@ func (s *State) sendArguments(ctx context.Context, irep *Irep, regs []Value, a i
 				value: regs[a+1+positionalRegs+2*i+1],
 			}
 		}
-		kw = HashValue(entries)
+		kw = makeHashValue(entries)
 	}
 	block := Nil
 	if hasBlock {

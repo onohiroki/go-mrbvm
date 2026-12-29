@@ -154,6 +154,8 @@ Design and plan:
 
 - [docs/ecosystem.md](docs/ecosystem.md) — how go-mrbc and go-mrbvm fit together
 - [docs/ecosystem.ja.md](docs/ecosystem.ja.md) — リポジトリの関係（日本語）
+- [docs/embedding.md](docs/embedding.md) — embedding contract: values, ownership, copies, concurrency, errors, and performance
+- [docs/gc.md](docs/gc.md) — Go GC vs. VM root walks, MaxMemory, finalizers, and WeakMap
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
 - [docs/release-notes/v0.3.6.md](docs/release-notes/v0.3.6.md) — v0.3.6 Hash/Array embedding API
 - [docs/release-notes/v0.3.5.md](docs/release-notes/v0.3.5.md) — v0.3.5 interpreter and string optimizations
@@ -346,6 +348,16 @@ result, err := state.Send(ctx, state.TopSelf, "ruby_method", mrbvm.IntValue(1))
 `SetGlobal` initializes global variables such as `$DEBUG` and `$0`; `DefineConst`
 can define top-level constants such as `ARGV`.
 
+Host functions receive an independent copy of the `args` slice and may retain
+it and the Values passed to them. Return `s.Raise(...)` to raise a Ruby
+exception that `rescue`/`ensure` can handle; any other non-nil Go error is a
+fatal host error that bypasses Ruby exception handling. A recovered panic
+marks the State unusable and returns `ErrStatePanicked`. `StringValue` shares
+the Go string bytes, while `ArrayValue` takes ownership of its slice and
+`ArrayValues` returns a read-only alias. See
+[docs/embedding.md](docs/embedding.md) for the full contract and
+[docs/gc.md](docs/gc.md) for GC, `MaxMemory`, finalizers, and `WeakMap`.
+
 Sandbox limits are set through `mrbvm.Options`:
 
 ```go
@@ -375,9 +387,11 @@ output; use a dedicated writer for isolation.
 
 `Deterministic` fixes `Time.now`, `object_id`, and the default random seed for reproducible runs; `Clock` supplies an explicit clock when needed. `State` is owned by one goroutine. `Run` / `Execute` limits are per call, and
 `Close` must be called after execution finishes; it is not safe to call
-`Close` concurrently with a running script. `Close` is idempotent. A call
-after `Close` returns `ErrStateClosed`; a recovered internal panic marks the
-State unusable and returns `ErrStatePanicked`.
+`Close` concurrently with a running script or host call. `Close` is idempotent
+and does not run finalizers. A call after `Close` returns `ErrStateClosed`;
+a recovered panic marks the State unusable and returns `ErrStatePanicked`.
+`MaxMemory` is a sampled estimate of VM-reachable live objects above the
+call's baseline, not a Go heap limit; see [docs/gc.md](docs/gc.md).
 
 The conformance corpus is embedded by the sibling `go-mrbc` repository's
 `conformance` package, so compiler and VM always run the same cases.

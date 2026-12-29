@@ -26,9 +26,21 @@ const (
 
 // Value is an mruby value.
 //
-// The initial implementation uses a GC-friendly tagged struct. Floating-point
-// values are stored as their IEEE-754 bits. Heap objects are stored in obj so
-// the Go garbage collector can trace them.
+// Value is a GC-friendly tagged struct rather than an interface. Nil, true,
+// false, Integer, and Float are stored in kind/bits; Symbol, String, BigInt,
+// and ordinary objects use obj so the Go garbage collector can trace them.
+// On 64-bit platforms a Value occupies 24 bytes. The zero Value has KindNil
+// and behaves as nil.
+//
+// A Value is a copyable handle. It may outlive the call that produced it and
+// may be kept outside a State; pure inspection methods such as Kind, Int,
+// Float, String, and Inspect do not require a State. Operations that execute
+// Ruby through a State require that the State is open.
+//
+// Values do not cross a garbage-collection boundary as raw pointers: Go's GC
+// keeps every object referenced by a live Value reachable. The VM's own root
+// walk (used by ObjectSpace, finalizers, and MaxMemory) does not know about a
+// Value retained only by the host; see docs/embedding.md and docs/gc.md.
 type Value struct {
 	kind Kind
 	bits uint64
@@ -79,6 +91,10 @@ func (v Value) BigInt() (*big.Int, bool) {
 var nanSequence uint64
 
 // FloatValue returns a floating-point value.
+//
+// The float64 is stored as its IEEE-754 bits. A NaN receives a unique
+// non-zero payload so that distinct NaN objects keep distinct object
+// identities, matching mruby.
 func FloatValue(v float64) Value {
 	if math.IsNaN(v) {
 		id := atomic.AddUint64(&nanSequence, 1) & 0x0007ffffffffffff
@@ -124,16 +140,24 @@ func setStringValue(holders []inlineStringObject, values []Value, i int, text st
 }
 
 // SymbolValue returns a symbol value.
+//
+// Symbols are heap objects holding their name in stringData rather than
+// integer IDs. Symbol equality is by name.
 func SymbolValue(name string) Value {
 	return newStringObject(KindSymbol, name)
 }
 
-// StringValue returns a string value.
+// StringValue returns a UTF-8 string value.
+//
+// The backing bytes of v are shared, not copied. Go strings are immutable, so
+// this is safe; Ruby-side mutation (append, sub!, and friends) replaces or
+// copies the payload inside the VM and never modifies the Go string v.
 func StringValue(v string) Value {
 	return newStringObject(KindString, v)
 }
 
-// BinaryStringValue returns a string whose characters are its bytes.
+// BinaryStringValue returns a string whose characters are its bytes. Like
+// StringValue, it shares the backing bytes of v.
 func BinaryStringValue(v string) Value {
 	value := StringValue(v)
 	if data, ok := value.obj.data.(*stringData); ok {
@@ -171,7 +195,10 @@ type inlineArrayObject struct {
 	data arrayData
 }
 
-// ArrayValue returns an array value.
+// ArrayValue returns an array value that uses values directly as its element
+// storage. The slice is not copied: the caller must not modify or reuse it
+// after this call. Ruby mutations and ArrayValues observe the same backing
+// array until an operation reallocates it.
 func ArrayValue(values []Value) Value {
 	holder := &inlineArrayObject{data: arrayData{values: values}}
 	holder.obj.data = &holder.data
@@ -183,8 +210,8 @@ type inlineHashObject struct {
 	data hashData
 }
 
-// HashValue returns a hash value.
-func HashValue(entries []hashEntry) Value {
+// makeHashValue returns a hash value.
+func makeHashValue(entries []hashEntry) Value {
 	holder := &inlineHashObject{data: hashData{entries: entries}}
 	holder.obj.data = &holder.data
 	return Value{kind: KindObject, obj: &holder.obj}
@@ -195,8 +222,8 @@ type inlineBlockObject struct {
 	data blockData
 }
 
-// BlockValue returns a block value in a single allocation.
-func BlockValue(block blockData) Value {
+// makeBlockValue returns a block value in a single allocation.
+func makeBlockValue(block blockData) Value {
 	holder := &inlineBlockObject{data: block}
 	holder.obj.data = &holder.data
 	return Value{kind: KindObject, obj: &holder.obj}
@@ -290,7 +317,9 @@ func (v Value) ToS() string {
 	}
 }
 
-// String returns the string or symbol payload.
+// String returns the string or symbol payload. For other kinds it returns
+// Inspect, which is usually not what a host wants; check Kind or use AsString
+// / AsInt / AsFloat / AsBool before calling String.
 func (v Value) String() string {
 	if v.obj != nil {
 		if s, ok := v.obj.data.(*stringData); ok {

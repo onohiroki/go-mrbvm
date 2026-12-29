@@ -33,7 +33,7 @@ func (s *State) installHashExtensionLibrary() {
 }
 
 func (s *State) hashExtNewResult(class *Class, identity bool) Value {
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	if result.obj != nil {
 		result.obj.class = class
 		if data, ok := result.obj.data.(*hashData); ok {
@@ -114,7 +114,7 @@ func (s *State) hashClassBracketMethod(ctx context.Context, self Value, args []V
 	if err := s.checkHashSize(len(entries)); err != nil {
 		return Nil, err
 	}
-	result := HashValue(entries)
+	result := makeHashValue(entries)
 	if result.obj != nil {
 		result.obj.class = class
 		if data, ok := result.obj.data.(*hashData); ok {
@@ -167,7 +167,7 @@ func (s *State) hashExtCompactEntries(entries []hashEntry) []hashEntry {
 func (s *State) hashExtCompactMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	data, ok := hashDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	result := s.hashExtNewResult(s.classOf(self), data.identity)
 	resultData, _ := hashDataOf(result)
@@ -270,7 +270,7 @@ func (s *State) hashExtFlattenMethod(ctx context.Context, self Value, args []Val
 func (s *State) hashExtInvertMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	data, ok := hashDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	result := s.hashExtNewResult(s.classOf(self), false)
 	for _, entry := range data.entries {
@@ -311,7 +311,7 @@ func (s *State) hashExtTransformValuesMethod(ctx context.Context, self Value, ar
 	}
 	data, ok := hashDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	result := s.hashExtNewResult(s.classOf(self), data.identity)
 	resultData, _ := hashDataOf(result)
@@ -358,7 +358,7 @@ func (s *State) hashExtTransformKeysMethod(ctx context.Context, self Value, args
 	}
 	data, ok := hashDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	result := s.hashExtNewResult(s.classOf(self), false)
 	for _, entry := range data.entries {
@@ -406,7 +406,7 @@ func (s *State) hashExtToHMethod(ctx context.Context, self Value, args []Value, 
 	if block.IsNil() {
 		return self, nil
 	}
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	entries := append([]hashEntry(nil), hashEntries(self)...)
 	for _, entry := range entries {
 		pairValue, err := s.callBlock(ctx, block, []Value{entry.key, entry.value}, Nil)
@@ -433,7 +433,7 @@ func (s *State) hashExtToHMethod(ctx context.Context, self Value, args []Value, 
 func (s *State) hashExtSliceMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	data, ok := hashDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	result := s.hashExtNewResult(s.HashClass, data.identity)
 	for _, key := range args {
@@ -460,7 +460,7 @@ func (s *State) hashExtSliceBangMethod(ctx context.Context, self Value, args []V
 		return Nil, s.newArrayError(s.TypeErrorClass, "not a hash")
 	}
 	keepKeys := append([]Value(nil), args...)
-	result := HashValue(nil)
+	result := makeHashValue(nil)
 	entries := append([]hashEntry(nil), data.entries...)
 	for _, entry := range entries {
 		keep := false
@@ -490,7 +490,7 @@ func (s *State) hashExtSliceBangMethod(ctx context.Context, self Value, args []V
 func (s *State) hashExtExceptMethod(ctx context.Context, self Value, args []Value, kw Value, block Value) (Value, error) {
 	data, ok := hashDataOf(self)
 	if !ok {
-		return HashValue(nil), nil
+		return makeHashValue(nil), nil
 	}
 	result := s.hashExtNewResult(s.HashClass, data.identity)
 	for _, entry := range data.entries {
