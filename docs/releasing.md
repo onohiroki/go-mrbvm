@@ -37,6 +37,10 @@ go run ./cmd/compat -fail mruby/test mruby/mrbgems
 go run ./cmd/runtimecompat -fail -assert mruby/test/assert.rb mruby/test/t mruby/mrbgems
 ```
 
+GitHub CI covers ubuntu and windows. Run the macOS arm64 gates locally on an
+Apple silicon machine before tagging; the hosted macOS runner is not part of
+GitHub CI because of arm64 runner capacity limits.
+
 ```sh
 # go-mrbvm, with the sibling ../go-mrbc checkout
 go test -race ./... -timeout 30m
