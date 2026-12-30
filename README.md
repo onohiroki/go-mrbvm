@@ -157,6 +157,7 @@ Design and plan:
 - [docs/embedding.md](docs/embedding.md) — embedding contract: values, ownership, copies, concurrency, errors, and performance
 - [docs/gc.md](docs/gc.md) — Go GC vs. VM root walks, MaxMemory, finalizers, and WeakMap
 - [docs/releasing.md](docs/releasing.md) — release order and module tagging
+- [docs/release-notes/v0.4.0.md](docs/release-notes/v0.4.0.md) — v0.4.0 embedding contract, Go 1.25, and go-mrbc v0.4.0
 - [docs/release-notes/v0.3.6.md](docs/release-notes/v0.3.6.md) — v0.3.6 Hash/Array embedding API
 - [docs/release-notes/v0.3.5.md](docs/release-notes/v0.3.5.md) — v0.3.5 interpreter and string optimizations
 - [docs/release-notes/v0.3.4.md](docs/release-notes/v0.3.4.md) — v0.3.4 VM performance improvements and macro benchmarks
@@ -208,7 +209,7 @@ The shared contract is deliberately small:
 - instruction encoding/decoding
 - the conformance corpus owned by `go-mrbc` and consumed by both
 
-The released module pins `github.com/onohiroki/go-mrbc` v0.3.5. During
+The released module pins `github.com/onohiroki/go-mrbc` v0.4.0. During
 coordinated development, a working tree may instead use a `replace` for the
 sibling `../go-mrbc` checkout; a published release removes the replace and
 pins a tagged compiler version. The order is described in
@@ -236,12 +237,12 @@ not part of the module and are not required to build it.
 
 ## Getting started
 
-The v0.3.6 release is available from the Go module proxy:
+The v0.4.0 release is available from the Go module proxy:
 
 ```sh
-go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.3.6
-go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.3.6
-go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.3.6
+go install github.com/onohiroki/go-mrbvm/cmd/gomruby@v0.4.0
+go install github.com/onohiroki/go-mrbvm/cmd/gomirb@v0.4.0
+go install github.com/onohiroki/go-mrbvm/cmd/gomrbpack@v0.4.0
 ```
 
 Or build all commands from a checkout:
@@ -302,7 +303,7 @@ format, path resolution, and embedding without `gomrbpack build`.
 
 Requirements:
 
-- Go 1.24 or newer
+- Go 1.25 or newer
 - mruby 4.1.1 (`mruby`, `mrbc`) for differential tests
 
 ```sh
